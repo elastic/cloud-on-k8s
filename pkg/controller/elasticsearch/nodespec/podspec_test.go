@@ -1243,6 +1243,7 @@ func Test_getScriptsConfigMapContent(t *testing.T) {
 			LegacyReadinessProbeScriptConfigKey:    "value3#",
 			initcontainer.SuspendScriptConfigKey:   "value4#",
 			initcontainer.SuspendedHostsFile:       "value5#",
+			PreStopAllocationDelayConfigKey:        "10m",
 		},
 	}
 	assert.Equal(t, "value1#value2#value3#value4#", getScriptsConfigMapContent(cm))

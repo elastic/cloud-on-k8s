@@ -178,11 +178,22 @@ if grep -q -v '"nodes":\[\]' "$resp_body"; then
   delayed_exit
 fi
 
+# optional allocation delay, maintained by the operator from the restart-allocation-delay annotation
+allocation_delay=""
+if [[ -f "/mnt/elastic-internal/scripts/pre-stop-allocation-delay" ]]; then
+  allocation_delay=$(tr -d '[:space:]' < "/mnt/elastic-internal/scripts/pre-stop-allocation-delay")
+fi
+allocation_delay_field=""
+if [[ "$allocation_delay" =~ ^[0-9]+(d|h|m|s|ms|micros|nanos)$ ]]; then
+  allocation_delay_field=",
+  \"allocation_delay\": \"${allocation_delay}\""
+fi
+
 log "initiating node shutdown"
 if ! retry "$retries_count" request -X PUT "${ES_URL}/_nodes/${NODE_ID}/shutdown" "${BASIC_AUTH[@]}" "${CLIENT_CERT[@]}" -H 'Content-Type: application/json' -d"
 {
   \"type\": \"${shutdown_type}\",
-  \"reason\": \"pre-stop hook\"
+  \"reason\": \"pre-stop hook\"${allocation_delay_field}
 }"
 then
   error_exit "failed to call node shutdown API"

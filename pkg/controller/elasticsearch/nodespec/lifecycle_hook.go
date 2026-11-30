@@ -25,7 +25,13 @@ func NewPreStopHook() *v1.LifecycleHandler {
 	}
 }
 
-const PreStopHookScriptConfigKey = "pre-stop-hook-script.sh"
+const (
+	PreStopHookScriptConfigKey = "pre-stop-hook-script.sh"
+	// PreStopAllocationDelayConfigKey is the scripts ConfigMap key holding the allocation_delay (an Elasticsearch time
+	// value, e.g. "10m") that the pre-stop hook passes to the node shutdown API. Empty means unset. It is kept out of the
+	// script itself and excluded from the pod template config hash so that changing it does not restart Pods.
+	PreStopAllocationDelayConfigKey = "pre-stop-allocation-delay"
+)
 
 var preStopHookScriptTemplate = template.Must(template.New("pre-stop").Parse(`#!/usr/bin/env bash
 
@@ -206,11 +212,22 @@ if grep -q -v '"nodes":\[\]' "$resp_body"; then
   delayed_exit
 fi
 
+# optional allocation delay, maintained by the operator from the restart-allocation-delay annotation
+allocation_delay=""
+if [[ -f "{{.AllocationDelayPath}}" ]]; then
+  allocation_delay=$(tr -d '[:space:]' < "{{.AllocationDelayPath}}")
+fi
+allocation_delay_field=""
+if [[ "$allocation_delay" =~ ^[0-9]+(d|h|m|s|ms|micros|nanos)$ ]]; then
+  allocation_delay_field=",
+  \"allocation_delay\": \"${allocation_delay}\""
+fi
+
 log "initiating node shutdown"
 if ! retry "$retries_count" request -X PUT "${ES_URL}/_nodes/${NODE_ID}/shutdown" "${BASIC_AUTH[@]}" "${CLIENT_CERT[@]}" -H 'Content-Type: application/json' -d"
 {
   \"type\": \"${shutdown_type}\",
-  \"reason\": \"pre-stop hook\"
+  \"reason\": \"pre-stop hook\"${allocation_delay_field}
 }"
 then
   error_exit "failed to call node shutdown API"
@@ -244,6 +261,7 @@ func RenderPreStopHookScript(svcURL string) (string, error) {
 		"InternalClientKeyPath":  filepath.Join(volume.InternalClientCertMountPath, certificates.KeyFileName),
 		"HTTPCertPath":           filepath.Join(volume.HTTPCertificatesSecretVolumeMountPath, certificates.CertFileName),
 		"HTTPKeyPath":            filepath.Join(volume.HTTPCertificatesSecretVolumeMountPath, certificates.KeyFileName),
+		"AllocationDelayPath":    path.Join(volume.ScriptsVolumeMountPath, PreStopAllocationDelayConfigKey),
 	}
 	var script bytes.Buffer
 	err := preStopHookScriptTemplate.Execute(&script, vars)
