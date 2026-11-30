@@ -218,7 +218,8 @@ if [[ -f "{{.AllocationDelayPath}}" ]]; then
   allocation_delay=$(tr -d '[:space:]' < "{{.AllocationDelayPath}}")
 fi
 allocation_delay_field=""
-if [[ "$allocation_delay" =~ ^[0-9]+(d|h|m|s|ms|micros|nanos)$ ]]; then
+# Elasticsearch accepts allocation_delay only for restart shutdowns
+if [[ "$shutdown_type" == "restart" && "$allocation_delay" =~ ^[0-9]+(d|h|m|s|ms|micros|nanos)$ ]]; then
   allocation_delay_field=",
   \"allocation_delay\": \"${allocation_delay}\""
 fi

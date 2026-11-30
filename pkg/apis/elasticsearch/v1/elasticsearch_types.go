@@ -52,7 +52,8 @@ const (
 	RestartTriggerAnnotation = "eck.k8s.elastic.co/restart-trigger"
 	// RestartAllocationDelayAnnotation configures the allocation_delay passed to the Elasticsearch node shutdown
 	// API during rolling restarts and upgrades started by the operator, and for node shutdowns registered by the
-	// pre-stop hook, for example when a node is drained. The value must be a valid Go duration string (e.g. "5m", "1h").
+	// pre-stop hook, for example when a node is drained. The pre-stop hook uses the value last projected into the Pod
+	// through the scripts ConfigMap, which is updated asynchronously by the kubelet. The value must be a valid Go duration string (e.g. "5m", "1h").
 	RestartAllocationDelayAnnotation = "eck.k8s.elastic.co/restart-allocation-delay"
 
 	// FileBasedSecureSettingsAnnotation enables delivery of spec.secureSettings via cluster_secrets in
