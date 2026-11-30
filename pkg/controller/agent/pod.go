@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"hash"
 	"path"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	pkgerrors "github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
@@ -25,6 +27,7 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/certificates"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/container"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/defaults"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/events"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/labels"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
@@ -313,6 +316,15 @@ func applyEnvVars(params Params, fleetToken EnrollmentAPIKey, certs *certificate
 		return nil, err
 	}
 
+	if clientAuthRequired {
+		trustBundlePath := path.Join(FleetServerClientTrustBundleMountPath, certificates.ClientCertificatesTrustBundleFileName)
+		if !appendClientTrustBundleToUserFleetCA(builder.MainContainer(), trustBundlePath) {
+			k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionValidation,
+				"FLEET_CA is set via valueFrom in the pod template and cannot be extended with the client certificate trust bundle: "+
+					"use spec.http.tls.client.certificateAuthorities instead, or set FLEET_CA as a literal value, so Fleet Server trusts ECK-managed client certificates")
+		}
+	}
+
 	type tuple struct{ k, v string }
 	sortedVars := make([]tuple, 0, len(fleetModeEnvVars))
 	for k, v := range fleetModeEnvVars {
@@ -354,6 +366,38 @@ func applyEnvVars(params Params, fleetToken EnrollmentAPIKey, certs *certificate
 	}
 
 	return builder, nil
+}
+
+// appendClientTrustBundleToUserFleetCA appends the client trust bundle path to a user-provided FLEET_CA, which otherwise
+// takes precedence over the ECK default and stops Fleet Server from trusting ECK-managed client certificates.
+// An empty or whitespace-only FLEET_CA is set to the bundle path alone, same as the ECK default.
+// It returns false if FLEET_CA is set via ValueFrom and cannot be extended.
+func appendClientTrustBundleToUserFleetCA(c *corev1.Container, bundlePath string) bool {
+	// Iterate backwards: with duplicate env var names the kubelet applies the last one.
+	for i := len(c.Env) - 1; i >= 0; i-- {
+		if c.Env[i].Name != FleetCA {
+			continue
+		}
+		if c.Env[i].ValueFrom != nil {
+			return false
+		}
+		// Elastic Agent trims whitespace around each entry.
+		if !slices.ContainsFunc(strings.Split(c.Env[i].Value, ","), func(ca string) bool {
+			return strings.TrimSpace(ca) == bundlePath
+		}) {
+			// Drop trailing separators and whitespace to not produce empty entries.
+			trimmed := strings.TrimRightFunc(c.Env[i].Value, func(r rune) bool {
+				return r == ',' || unicode.IsSpace(r)
+			})
+			if trimmed == "" {
+				c.Env[i].Value = bundlePath
+			} else {
+				c.Env[i].Value = trimmed + "," + bundlePath
+			}
+		}
+		return true
+	}
+	return true
 }
 
 func getRelatedEsAssoc(params Params) (commonv1.Association, error) {
