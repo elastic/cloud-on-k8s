@@ -25,6 +25,11 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/test/e2e/test/kibana"
 )
 
+// fleetESShutdownGracePeriod is how long the Elasticsearch nodes of the Fleet tests wait for the HTTP requests in flight
+// when they stop, so that the long polls of Fleet Server do not hold each node restart for the whole Pod termination
+// grace period.
+const fleetESShutdownGracePeriod = "10s"
+
 // skipAgentInternalLogsValidation returns true for versions (including pre-release) where
 // elastic-agent's internal log streams (logs-elastic_agent.*-default) are unreliable. In these
 // versions the respective filebeat and metricbeat inputs run as OTel receivers and the OTel
@@ -174,72 +179,45 @@ func TestMultipleOutputConfig(t *testing.T) {
 	test.Sequence(nil, test.EmptySteps, esBuilder1, esBuilder2, agentBuilder).RunSequential(t)
 }
 
-func TestFleetMode(t *testing.T) {
+// TestFleetModeAcrossNamespaces tests a fleet-managed Agent enrolled into a Fleet Server in another namespace. The other
+// Fleet tests cover Fleet Server and the Agents in the same namespace.
+func TestFleetModeAcrossNamespaces(t *testing.T) {
 	name := "test-agent-fleet"
 
-	agentNS := test.Ctx().ManagedNamespace(0)
 	fleetNS := test.Ctx().ManagedNamespace(1)
 
 	esBuilder := elasticsearch.NewBuilder(name).
-		WithESMasterDataNodes(3, elasticsearch.DefaultResources)
+		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod)
 
 	kbBuilder := kibana.NewBuilder(name).
 		WithElasticsearchRef(esBuilder.Ref()).
 		WithNodeCount(1)
 
-	t.Run("Fleet in same namespace as Agent", func(t *testing.T) {
-		fleetServerBuilder := agent.NewBuilder(name + "-fs").
-			WithNamespace(agentNS).
-			WithRoles(agent.AgentFleetModeRoleName).
-			WithOpenShiftRoles(test.UseSCCRole).
-			WithDeployment().
-			WithFleetMode().
-			WithFleetServer().
-			WithElasticsearchRefs(agent.ToOutput(esBuilder.Ref(), "default")).
-			WithKibanaRef(kbBuilder.Ref()).
-			WithFleetAgentDataStreamsValidation()
+	fleetServerBuilder := agent.NewBuilder(name + "-fs").
+		WithNamespace(fleetNS).
+		WithRoles(agent.AgentFleetModeRoleName).
+		WithOpenShiftRoles(test.UseSCCRole).
+		WithDeployment().
+		WithFleetMode().
+		WithFleetServer().
+		WithElasticsearchRefs(agent.ToOutput(esBuilder.Ref(), "default")).
+		WithKibanaRef(kbBuilder.Ref()).
+		WithFleetAgentDataStreamsValidation()
 
-		kbBuilder = kbBuilder.WithConfig(fleetConfigForKibana(t, fleetServerBuilder.Agent.Spec.Version, esBuilder.Ref(), fleetServerBuilder.Ref(), true))
+	kbBuilder = kbBuilder.WithConfig(fleetConfigForKibana(t, fleetServerBuilder.Agent.Spec.Version, esBuilder.Ref(), fleetServerBuilder.Ref(), true))
 
-		agentBuilder := agent.NewBuilder(name + "-ea").
-			WithRoles(agent.AgentFleetModeRoleName).
-			WithOpenShiftRoles(test.UseSCCRole).
-			WithFleetMode().
-			WithKibanaRef(kbBuilder.Ref()).
-			WithFleetServerRef(fleetServerBuilder.Ref())
+	agentBuilder := agent.NewBuilder(name + "-ea").
+		WithRoles(agent.AgentFleetModeRoleName).
+		WithOpenShiftRoles(test.UseSCCRole).
+		WithFleetMode().
+		WithKibanaRef(kbBuilder.Ref()).
+		WithFleetServerRef(fleetServerBuilder.Ref())
 
-		fleetServerBuilder = agent.ApplyYamls(t, fleetServerBuilder, "", E2EAgentFleetModePodTemplate)
-		agentBuilder = agent.ApplyYamls(t, agentBuilder, "", E2EAgentFleetModePodTemplate)
+	fleetServerBuilder = agent.ApplyYamls(t, fleetServerBuilder, "", E2EAgentFleetModePodTemplate)
+	agentBuilder = agent.ApplyYamls(t, agentBuilder, "", E2EAgentFleetModePodTemplate)
 
-		test.Sequence(nil, test.EmptySteps, esBuilder, kbBuilder, fleetServerBuilder, agentBuilder).RunSequential(t)
-	})
-
-	t.Run("Fleet in different namespace than Agent", func(t *testing.T) {
-		fleetServerBuilder := agent.NewBuilder(name + "-fs").
-			WithNamespace(fleetNS).
-			WithRoles(agent.AgentFleetModeRoleName).
-			WithOpenShiftRoles(test.UseSCCRole).
-			WithDeployment().
-			WithFleetMode().
-			WithFleetServer().
-			WithElasticsearchRefs(agent.ToOutput(esBuilder.Ref(), "default")).
-			WithKibanaRef(kbBuilder.Ref()).
-			WithFleetAgentDataStreamsValidation()
-
-		kbBuilder = kbBuilder.WithConfig(fleetConfigForKibana(t, fleetServerBuilder.Agent.Spec.Version, esBuilder.Ref(), fleetServerBuilder.Ref(), true))
-
-		agentBuilder := agent.NewBuilder(name + "-ea").
-			WithRoles(agent.AgentFleetModeRoleName).
-			WithOpenShiftRoles(test.UseSCCRole).
-			WithFleetMode().
-			WithKibanaRef(kbBuilder.Ref()).
-			WithFleetServerRef(fleetServerBuilder.Ref())
-
-		fleetServerBuilder = agent.ApplyYamls(t, fleetServerBuilder, "", E2EAgentFleetModePodTemplate)
-		agentBuilder = agent.ApplyYamls(t, agentBuilder, "", E2EAgentFleetModePodTemplate)
-
-		test.Sequence(nil, test.EmptySteps, esBuilder, kbBuilder, fleetServerBuilder, agentBuilder).RunSequential(t)
-	})
+	test.Sequence(nil, test.EmptySteps, esBuilder, kbBuilder, fleetServerBuilder, agentBuilder).RunSequential(t)
 }
 
 func TestFleetModeAdvancedConfig(t *testing.T) {
@@ -249,7 +227,8 @@ func TestFleetModeAdvancedConfig(t *testing.T) {
 
 	name := "fleet-adv-cfg"
 	esBuilder := elasticsearch.NewBuilder(name).
-		WithESMasterDataNodes(3, elasticsearch.DefaultResources)
+		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod)
 
 	kbBuilder := kibana.NewBuilder(name).
 		WithElasticsearchRef(esBuilder.Ref()).
@@ -283,23 +262,12 @@ func TestFleetModeAdvancedConfig(t *testing.T) {
 
 func fleetConfigForKibana(t *testing.T, agentVersion string, esRef v1.ObjectSelector, fsRef v1.ObjectSelector, tlsEnabled bool) map[string]interface{} {
 	t.Helper()
-	kibanaConfig := map[string]interface{}{}
+	kibanaConfig := fleetPoliciesConfig(t, agentVersion, []byte(E2EFleetPolicies))
 	scheme := "https"
 	if !tlsEnabled {
 		scheme = "http"
 	}
 
-	v, err := version.Parse(agentVersion)
-	if err != nil {
-		t.Fatalf("Unable to parse Agent version: %v", err)
-	}
-	if v.GTE(version.MustParse("7.16.0")) {
-		// Starting with 7.16.0 we explicitly declare policies instead of relying on the default ones.
-		// This is mandatory starting with 8.0.0. See https://github.com/elastic/cloud-on-k8s/issues/5262.
-		if err := yaml.Unmarshal([]byte(E2EFleetPolicies), &kibanaConfig); err != nil {
-			t.Fatalf("Unable to parse Fleet policies: %v", err)
-		}
-	}
 	kibanaConfig["xpack.fleet.agents.elasticsearch.hosts"] = []string{
 		fmt.Sprintf(
 			"%s://%s-es-http.%s.svc:9200",
@@ -318,4 +286,40 @@ func fleetConfigForKibana(t *testing.T, agentVersion string, esRef v1.ObjectSele
 		),
 	}
 	return kibanaConfig
+}
+
+// fleetPoliciesConfig returns the Kibana configuration declaring the Fleet policies of fleetPoliciesYAML, for Agent
+// versions where they must be declared. From 8.14.2, where the Agent supports it, the policies send the first Elastic
+// Agent metrics sooner than the default 60s. The policy overrides are only accepted from Kibana 8.9.0.
+func fleetPoliciesConfig(t *testing.T, agentVersion string, fleetPoliciesYAML []byte) map[string]any {
+	t.Helper()
+	cfg := map[string]any{}
+
+	v, err := version.Parse(agentVersion)
+	if err != nil {
+		t.Fatalf("Unable to parse Agent version: %v", err)
+	}
+	// Starting with 7.16.0 we explicitly declare policies instead of relying on the default ones.
+	// This is mandatory starting with 8.0.0. See https://github.com/elastic/cloud-on-k8s/issues/5262.
+	if v.LT(version.MustParse("7.16.0")) {
+		return cfg
+	}
+	if err := yaml.Unmarshal(fleetPoliciesYAML, &cfg); err != nil {
+		t.Fatalf("Unable to parse Fleet policies: %v", err)
+	}
+	if v.LT(version.MinFor(8, 14, 2)) {
+		return cfg
+	}
+	policies, ok := cfg["xpack.fleet.agentPolicies"].([]any)
+	if !ok {
+		t.Fatalf("Unexpected Fleet policies: %v", cfg["xpack.fleet.agentPolicies"])
+	}
+	for _, p := range policies {
+		policy, ok := p.(map[string]any)
+		if !ok {
+			t.Fatalf("Unexpected Fleet policy: %v", p)
+		}
+		policy["overrides"] = map[string]any{"agent": map[string]any{"monitoring": map[string]any{"metrics_period": "10s"}}}
+	}
+	return cfg
 }

@@ -549,6 +549,30 @@ func (b Builder) WithAdditionalConfig(nodeSetCfg map[string]map[string]any) Buil
 	return b
 }
 
+// WithHTTPShutdownGracePeriod sets http.shutdown_grace_period on the node sets added so far. From 8.14.0, a stopping node
+// waits for the HTTP requests in flight with no time limit by default, so long polls such as those of Fleet Server hold
+// each node restart until the Pod termination grace period ends. Earlier versions are left unchanged.
+func (b Builder) WithHTTPShutdownGracePeriod(period string) Builder {
+	if version.MustParse(b.Elasticsearch.Spec.Version).LT(version.MinFor(8, 14, 0)) {
+		return b
+	}
+	newNodeSets := make([]esv1.NodeSet, 0, len(b.Elasticsearch.Spec.NodeSets))
+	for _, n := range b.Elasticsearch.Spec.NodeSets {
+		newCfg := n.Config.DeepCopy()
+		if newCfg == nil {
+			newCfg = &commonv1.Config{}
+		}
+		if newCfg.Data == nil {
+			newCfg.Data = map[string]any{}
+		}
+		newCfg.Data["http.shutdown_grace_period"] = period
+		n.Config = newCfg
+		newNodeSets = append(newNodeSets, n)
+	}
+	b.Elasticsearch.Spec.NodeSets = newNodeSets
+	return b
+}
+
 func (b Builder) WithChangeBudget(maxSurge, maxUnavailable int32) Builder {
 	b.Elasticsearch.Spec.UpdateStrategy.ChangeBudget = esv1.ChangeBudget{
 		MaxSurge:       new(maxSurge),
