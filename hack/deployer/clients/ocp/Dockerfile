@@ -14,6 +14,6 @@ RUN OCP_MAJOR="${CLIENT_VERSION%%.*}" && \
     mv oc /usr/local/bin/oc && \
     rm openshift-client-linux-${CLIENT_VERSION}.tar.gz
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1795001629
+FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1795198179
 COPY --from=builder /usr/local/bin/openshift-install .
 COPY --from=builder /usr/local/bin/oc .
