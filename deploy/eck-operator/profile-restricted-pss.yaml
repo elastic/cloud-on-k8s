@@ -1,0 +1,7 @@
+# Sets the operator pod's seccomp profile to RuntimeDefault so that it meets the restricted
+# Pod Security Standard. Don't use it on OpenShift clusters whose SCC forbids an explicit
+# seccomp profile, such as anyuid.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
