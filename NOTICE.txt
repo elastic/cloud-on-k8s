@@ -5282,11 +5282,11 @@ limitations under the License.
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/api
-Version : v0.37.2
-Time    : 2026-10-28T07:53:31Z
+Version : v0.37.3
+Time    : 2026-11-25T16:58:09Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/api@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/api@v0.37.3/LICENSE:
 
 
                                  Apache License
@@ -5494,11 +5494,11 @@ Contents of probable licence file $GOMODCACHE/k8s.io/api@v0.37.2/LICENSE:
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/apimachinery
-Version : v0.37.2
-Time    : 2026-10-28T07:33:28Z
+Version : v0.37.3
+Time    : 2026-11-25T16:44:26Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/apimachinery@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/apimachinery@v0.37.3/LICENSE:
 
 
                                  Apache License
@@ -5706,11 +5706,11 @@ Contents of probable licence file $GOMODCACHE/k8s.io/apimachinery@v0.37.2/LICENS
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/client-go
-Version : v0.37.2
-Time    : 2026-10-28T08:22:09Z
+Version : v0.37.3
+Time    : 2026-11-25T17:19:18Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/client-go@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/client-go@v0.37.3/LICENSE:
 
 
                                  Apache License
@@ -35527,11 +35527,11 @@ Contents of probable licence file $GOMODCACHE/k8s.io/kube-openapi@v0.0.0-2026072
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/streaming
-Version : v0.37.2
-Time    : 2026-08-09T03:36:46Z
+Version : v0.37.3
+Time    : 2026-10-29T14:09:17Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/streaming@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/streaming@v0.37.3/LICENSE:
 
 
                                  Apache License
