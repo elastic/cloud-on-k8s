@@ -378,22 +378,24 @@ func appendClientTrustBundleToUserFleetCA(c *corev1.Container, bundlePath string
 		if c.Env[i].Name != FleetCA {
 			continue
 		}
-		if c.Env[i].ValueFrom != nil {
+		env := &c.Env[i]
+		if env.ValueFrom != nil {
 			return false
 		}
 		// Elastic Agent trims whitespace around each entry.
-		if !slices.ContainsFunc(strings.Split(c.Env[i].Value, ","), func(ca string) bool {
+		if slices.ContainsFunc(strings.Split(env.Value, ","), func(ca string) bool {
 			return strings.TrimSpace(ca) == bundlePath
 		}) {
-			// Drop trailing separators and whitespace to not produce empty entries.
-			trimmed := strings.TrimRightFunc(c.Env[i].Value, func(r rune) bool {
-				return r == ',' || unicode.IsSpace(r)
-			})
-			if trimmed == "" {
-				c.Env[i].Value = bundlePath
-			} else {
-				c.Env[i].Value = trimmed + "," + bundlePath
-			}
+			return true
+		}
+		// Drop trailing separators and whitespace to not produce empty entries.
+		trimmed := strings.TrimRightFunc(env.Value, func(r rune) bool {
+			return r == ',' || unicode.IsSpace(r)
+		})
+		if trimmed == "" {
+			env.Value = bundlePath
+		} else {
+			env.Value = trimmed + "," + bundlePath
 		}
 		return true
 	}
