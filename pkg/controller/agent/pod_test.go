@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	toolsevents "k8s.io/client-go/tools/events"
 
 	agentv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/agent/v1alpha1"
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
@@ -25,6 +26,7 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/defaults"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/test"
 )
 
 var (
@@ -743,6 +745,30 @@ func Test_applyEnvVars(t *testing.T) {
 		URL:            "kb-url",
 	})
 
+	// agent4 is a fleet-server agent without associations, used to exercise client authentication.
+	agent4 := agentv1alpha1.Agent{
+		Name: "agent", Namespace: "default",
+		Spec: agentv1alpha1.AgentSpec{
+			FleetServerEnabled: true,
+		},
+	}
+	fleetServerService := &corev1.Service{
+		Name: "agent-agent-http", Namespace: "default",
+		Spec: corev1.ServiceSpec{
+			Ports: []corev1.ServicePort{
+				{
+					Name: "https",
+					Port: 8220,
+				},
+			},
+		},
+	}
+	trustBundlePath := path.Join(FleetServerClientTrustBundleMountPath, certificates.ClientCertificatesTrustBundleFileName)
+	userFleetCAFromSecret := corev1.EnvVar{Name: "FLEET_CA", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+		Name: "user-ca",
+		Key:  "ca-path",
+	}}}
+
 	podTemplateBuilderWithFleetTokenSet := generateBuilder()
 	podTemplateBuilderWithFleetTokenSet = podTemplateBuilderWithFleetTokenSet.WithEnv(corev1.EnvVar{Name: "FLEET_ENROLLMENT_TOKEN", Value: "custom"})
 
@@ -758,8 +784,10 @@ func Test_applyEnvVars(t *testing.T) {
 		fleetCerts         *certificates.CertificatesSecret
 		fleetToken         EnrollmentAPIKey
 		podTemplateBuilder *defaults.PodTemplateBuilder
+		clientAuthRequired bool
 		wantContainer      corev1.Container
 		wantSecretData     map[string][]byte
+		wantEvents         []string
 	}{
 		{
 			name: "elastic agent, without fleet server, with fleet server ref, with kibana ref",
@@ -985,15 +1013,89 @@ func Test_applyEnvVars(t *testing.T) {
 				"FLEET_SERVER_SERVICE_TOKEN": []byte("my-service-account-token"),
 			},
 		},
+		{
+			name: "fleet server agent, client auth required, user FLEET_CA: trust bundle is appended",
+			params: Params{
+				Context: context.Background(),
+				Agent:   agent4,
+				Client:  k8s.NewFakeClient(fleetServerService.DeepCopy()),
+			},
+			fleetCerts:         fleetCertsFixture,
+			podTemplateBuilder: generateBuilder().WithEnv(corev1.EnvVar{Name: "FLEET_CA", Value: "/user/ca.crt"}),
+			clientAuthRequired: true,
+			wantContainer: corev1.Container{
+				Name: "agent",
+				Env: []corev1.EnvVar{
+					{Name: "FLEET_CA", Value: "/user/ca.crt," + trustBundlePath},
+					{Name: "ELASTIC_AGENT_CERT", Value: path.Join(FleetServerInternalClientCertMountPath, certificates.CertFileName)},
+					{Name: "ELASTIC_AGENT_CERT_KEY", Value: path.Join(FleetServerInternalClientCertMountPath, certificates.KeyFileName)},
+					{Name: "FLEET_SERVER_CERT", Value: "/usr/share/fleet-server/config/http-certs/tls.crt"},
+					{Name: "FLEET_SERVER_CERT_KEY", Value: "/usr/share/fleet-server/config/http-certs/tls.key"},
+					{Name: "FLEET_SERVER_CLIENT_AUTH", Value: "required"},
+					{Name: "FLEET_SERVER_ENABLE", Value: "true"},
+					{Name: "FLEET_URL", Value: "https://agent-agent-http.default.svc:8220"},
+				},
+			},
+		},
+		{
+			name: "fleet server agent, client auth not required, user FLEET_CA: left untouched",
+			params: Params{
+				Context: context.Background(),
+				Agent:   agent4,
+				Client:  k8s.NewFakeClient(fleetServerService.DeepCopy()),
+			},
+			fleetCerts:         fleetCertsFixture,
+			podTemplateBuilder: generateBuilder().WithEnv(corev1.EnvVar{Name: "FLEET_CA", Value: "/user/ca.crt"}),
+			wantContainer: corev1.Container{
+				Name: "agent",
+				Env: []corev1.EnvVar{
+					{Name: "FLEET_CA", Value: "/user/ca.crt"},
+					{Name: "FLEET_SERVER_CERT", Value: "/usr/share/fleet-server/config/http-certs/tls.crt"},
+					{Name: "FLEET_SERVER_CERT_KEY", Value: "/usr/share/fleet-server/config/http-certs/tls.key"},
+					{Name: "FLEET_SERVER_ENABLE", Value: "true"},
+					{Name: "FLEET_URL", Value: "https://agent-agent-http.default.svc:8220"},
+				},
+			},
+		},
+		{
+			name: "fleet server agent, client auth required, user FLEET_CA via valueFrom: left untouched and a warning is emitted",
+			params: Params{
+				Context: context.Background(),
+				Agent:   agent4,
+				Client:  k8s.NewFakeClient(fleetServerService.DeepCopy()),
+			},
+			fleetCerts:         fleetCertsFixture,
+			podTemplateBuilder: generateBuilder().WithEnv(userFleetCAFromSecret),
+			clientAuthRequired: true,
+			wantContainer: corev1.Container{
+				Name: "agent",
+				Env: []corev1.EnvVar{
+					userFleetCAFromSecret,
+					{Name: "ELASTIC_AGENT_CERT", Value: path.Join(FleetServerInternalClientCertMountPath, certificates.CertFileName)},
+					{Name: "ELASTIC_AGENT_CERT_KEY", Value: path.Join(FleetServerInternalClientCertMountPath, certificates.KeyFileName)},
+					{Name: "FLEET_SERVER_CERT", Value: "/usr/share/fleet-server/config/http-certs/tls.crt"},
+					{Name: "FLEET_SERVER_CERT_KEY", Value: "/usr/share/fleet-server/config/http-certs/tls.key"},
+					{Name: "FLEET_SERVER_CLIENT_AUTH", Value: "required"},
+					{Name: "FLEET_SERVER_ENABLE", Value: "true"},
+					{Name: "FLEET_URL", Value: "https://agent-agent-http.default.svc:8220"},
+				},
+			},
+			wantEvents: []string{"Warning Validation FLEET_CA is set via valueFrom in the pod template and cannot be extended with the client certificate trust bundle: " +
+				"use spec.http.tls.client.certificateAuthorities instead, or set FLEET_CA as a literal value, so Fleet Server trusts ECK-managed client certificates"},
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			gotBuilder, err := applyEnvVars(tt.params, tt.fleetToken, tt.fleetCerts, tt.podTemplateBuilder, false)
+			recorder := toolsevents.NewFakeRecorder(10)
+			tt.params.EventRecorder = recorder
+			gotBuilder, err := applyEnvVars(tt.params, tt.fleetToken, tt.fleetCerts, tt.podTemplateBuilder, tt.clientAuthRequired)
 
 			require.NoError(t, err)
 
 			gotContainers := gotBuilder.PodTemplate.Spec.Containers
 			require.True(t, len(gotContainers) > 0)
 			require.Equal(t, tt.wantContainer, gotContainers[0])
+			require.Equal(t, tt.wantEvents, test.ReadAtMostEvents(t, len(tt.wantEvents), recorder))
+			require.Empty(t, recorder.Events)
 
 			if tt.wantSecretData == nil {
 				return
@@ -2309,4 +2411,117 @@ func generateBuilder() *defaults.PodTemplateBuilder {
 func generatePodSpec(f func(spec corev1.PodSpec) corev1.PodSpec) corev1.PodSpec {
 	builder := generateBuilder()
 	return f(builder.PodTemplate.Spec)
+}
+
+func Test_appendClientTrustBundleToUserFleetCA(t *testing.T) {
+	bundle := path.Join(FleetServerClientTrustBundleMountPath, certificates.ClientCertificatesTrustBundleFileName)
+	tests := []struct {
+		name   string
+		env    []corev1.EnvVar
+		want   []corev1.EnvVar
+		wantOK bool
+	}{
+		{
+			name:   "no FLEET_CA is left untouched",
+			env:    []corev1.EnvVar{{Name: "OTHER", Value: "x"}},
+			want:   []corev1.EnvVar{{Name: "OTHER", Value: "x"}},
+			wantOK: true,
+		},
+		{
+			name:   "user FLEET_CA gets the bundle appended",
+			env:    []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt"}},
+			want:   []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt," + bundle}},
+			wantOK: true,
+		},
+		{
+			name:   "multiple user CAs get the bundle appended",
+			env:    []corev1.EnvVar{{Name: FleetCA, Value: "/a.crt,/b.crt"}},
+			want:   []corev1.EnvVar{{Name: FleetCA, Value: "/a.crt,/b.crt," + bundle}},
+			wantOK: true,
+		},
+		{
+			name:   "bundle already present is not appended twice",
+			env:    []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt," + bundle}},
+			want:   []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt," + bundle}},
+			wantOK: true,
+		},
+		{
+			name:   "bundle already present with surrounding whitespace is not appended twice",
+			env:    []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt, " + bundle + " "}},
+			want:   []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt, " + bundle + " "}},
+			wantOK: true,
+		},
+		{
+			name:   "empty user FLEET_CA is set to the bundle",
+			env:    []corev1.EnvVar{{Name: FleetCA}},
+			want:   []corev1.EnvVar{{Name: FleetCA, Value: bundle}},
+			wantOK: true,
+		},
+		{
+			name:   "whitespace-only user FLEET_CA is set to the bundle",
+			env:    []corev1.EnvVar{{Name: FleetCA, Value: " \u00a0 "}},
+			want:   []corev1.EnvVar{{Name: FleetCA, Value: bundle}},
+			wantOK: true,
+		},
+		{
+			name:   "trailing comma in user FLEET_CA does not produce an empty entry",
+			env:    []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt,"}},
+			want:   []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt," + bundle}},
+			wantOK: true,
+		},
+		{
+			name:   "trailing comma and whitespace in user FLEET_CA do not produce an empty entry",
+			env:    []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt, \u00a0\n"}},
+			want:   []corev1.EnvVar{{Name: FleetCA, Value: "/user/ca.crt," + bundle}},
+			wantOK: true,
+		},
+		{
+			name: "duplicate FLEET_CA only extends the last one, applied by the kubelet",
+			env: []corev1.EnvVar{
+				{Name: FleetCA, Value: "/first.crt"},
+				{Name: "OTHER", Value: "x"},
+				{Name: FleetCA, Value: "/last.crt"},
+			},
+			want: []corev1.EnvVar{
+				{Name: FleetCA, Value: "/first.crt"},
+				{Name: "OTHER", Value: "x"},
+				{Name: FleetCA, Value: "/last.crt," + bundle},
+			},
+			wantOK: true,
+		},
+		{
+			name: "duplicate FLEET_CA with the last one from a source cannot be extended",
+			env: []corev1.EnvVar{
+				{Name: FleetCA, Value: "/first.crt"},
+				{Name: FleetCA, ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{Name: "s", Key: "k"},
+				}},
+			},
+			want: []corev1.EnvVar{
+				{Name: FleetCA, Value: "/first.crt"},
+				{Name: FleetCA, ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{Name: "s", Key: "k"},
+				}},
+			},
+			wantOK: false,
+		},
+		{
+			name: "FLEET_CA from a source cannot be extended",
+			env: []corev1.EnvVar{{Name: FleetCA, ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{Name: "s", Key: "k"},
+			}}},
+			want: []corev1.EnvVar{{Name: FleetCA, ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{Name: "s", Key: "k"},
+			}}},
+			wantOK: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &corev1.Container{Env: tt.env}
+			gotOK := appendClientTrustBundleToUserFleetCA(c, bundle)
+			require.Equal(t, tt.wantOK, gotOK)
+			require.Equal(t, tt.want, c.Env)
+		})
+	}
 }
