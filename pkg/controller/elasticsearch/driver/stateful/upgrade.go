@@ -606,11 +606,5 @@ func shutdownReasonAndAllocationDelay(es esv1.Elasticsearch, isAnnotationTrigger
 		reason = v
 	}
 
-	var allocationDelay *time.Duration
-	allocationDelay, err := esv1.GetRestartAllocationDelayAnnotation(es.Annotations)
-	if err != nil {
-		log.Error(err, "ignoring restart-allocation-delay annotation due to error")
-	}
-
-	return reason, allocationDelay
+	return reason, shutdown.AllocationDelayFromAnnotations(es.Annotations, log)
 }

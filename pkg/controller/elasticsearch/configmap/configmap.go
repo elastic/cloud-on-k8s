@@ -23,6 +23,7 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/initcontainer"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/nodespec"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/services"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/shutdown"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 	ulog "github.com/elastic/cloud-on-k8s/v3/pkg/utils/log"
 )
@@ -44,12 +45,9 @@ func ReconcileScriptsConfigMap(ctx context.Context, c k8s.Client, es esv1.Elasti
 		return err
 	}
 
-	// a malformed annotation is rejected with a warning by the webhook: ignore it here, like the operator-driven restarts do
-	allocationDelay, err := esv1.GetRestartAllocationDelayAnnotation(es.Annotations)
-	if err != nil {
-		ulog.FromContext(ctx).Error(err, "ignoring restart-allocation-delay annotation due to error")
-		allocationDelay = nil
-	}
+	// a malformed annotation is admitted with a warning by the webhook: ignore it here, like the operator-driven restarts do.
+	// This runs on every reconcile, so only log at debug level.
+	allocationDelay := shutdown.AllocationDelayFromAnnotations(es.Annotations, ulog.FromContext(ctx).V(1))
 	allocationDelayValue := ""
 	if allocationDelay != nil {
 		allocationDelayValue = esclient.FormatTimeValue(*allocationDelay)

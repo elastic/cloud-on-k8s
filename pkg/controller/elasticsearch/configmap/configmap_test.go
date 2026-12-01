@@ -167,7 +167,8 @@ func TestReconcileScriptsConfigMap_PreStopAllocationDelay(t *testing.T) {
 	}{
 		{name: "unset", want: ""},
 		{name: "valid", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "10m"}, want: "10m"},
-		{name: "go duration is converted to an Elasticsearch time value", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "90m"}, want: "90m"},
+		{name: "go duration is converted to an Elasticsearch time value", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "1h30m"}, want: "90m"},
+		{name: "sub-second duration", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "1.5s"}, want: "1500ms"},
 		{name: "invalid is ignored", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "nope"}, want: ""},
 		{name: "negative is ignored", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "-1m"}, want: ""},
 	}

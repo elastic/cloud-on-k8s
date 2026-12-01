@@ -224,7 +224,11 @@ if [[ "$shutdown_type" == "restart" && "$allocation_delay" =~ ^[0-9]+(d|h|m|s|ms
   \"allocation_delay\": \"${allocation_delay}\""
 fi
 
-log "initiating node shutdown"
+if [[ -n "$allocation_delay_field" ]]; then
+  log "initiating node shutdown with allocation_delay ${allocation_delay}"
+else
+  log "initiating node shutdown"
+fi
 if ! retry "$retries_count" request -X PUT "${ES_URL}/_nodes/${NODE_ID}/shutdown" "${BASIC_AUTH[@]}" "${CLIENT_CERT[@]}" -H 'Content-Type: application/json' -d"
 {
   \"type\": \"${shutdown_type}\",
