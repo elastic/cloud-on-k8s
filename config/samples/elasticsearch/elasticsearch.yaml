@@ -4,7 +4,7 @@ kind: Elasticsearch
 metadata:
   name: elasticsearch-sample
 spec:
-  version: 9.5.1
+  version: 9.5.7
   nodeSets:
   - name: default
     # Uncomment zoneAwareness to spread this NodeSet across zones.
