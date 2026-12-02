@@ -1,0 +1,25 @@
+# A BackendTLSPolicy is necessary because the Gateway terminates TLS and Kibana only accepts HTTPS.
+#
+# In Terminate mode there are two TLS connections: one from the client to the Gateway, and one from the
+# Gateway to Kibana. By default a Gateway sends plain HTTP to the backends of an HTTPRoute, and Kibana
+# rejects plain HTTP requests because ECK enables TLS on the Kibana HTTP service.
+#
+# The BackendTLSPolicy tells the Gateway to use TLS when it connects to the Kibana HTTP service. It also
+# tells the Gateway how to verify the certificate of Kibana: which certificate authority to trust, and
+# which hostname the certificate must contain.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: hulk-kibana               # The name of the BackendTLSPolicy
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: hulk-kb-http            # The Kibana HTTP service (<kibana-name>-kb-http), must be in the namespace of the BackendTLSPolicy
+  validation:
+    hostname: hulk-kb-http.default.svc    # A hostname in the Kibana certificate (<kibana-name>-kb-http.<namespace>.svc), also sent as SNI
+    caCertificateRefs:
+    - group: ""
+      kind: Secret                        # The Gateway API only requires support for ConfigMap, support for Secret depends on the implementation
+      name: hulk-kb-http-certs-public     # The Secret that ECK creates with the CA of the Kibana certificate in the ca.crt key (<kibana-name>-kb-http-certs-public)
