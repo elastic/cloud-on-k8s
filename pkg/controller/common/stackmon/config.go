@@ -24,6 +24,7 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/monitoring"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
@@ -45,6 +46,7 @@ func newBeatConfig(
 	resource monitoring.HasMonitoring,
 	associations []commonv1.Association,
 	baseConfig string,
+	userConfig *settings.CanonicalConfig,
 	meta metadata.Metadata,
 ) (beatConfig, error) {
 	if len(associations) != 1 {
@@ -85,8 +87,8 @@ func newBeatConfig(
 		volumes = append(volumes, clientCertVolume)
 	}
 
-	// merge the base config with the generated part
-	configBytes, err := mergeConfig(baseConfig, outputConfig)
+	// merge the base config, the user config and the generated part
+	configBytes, err := mergeConfig(beatName, baseConfig, userConfig, outputConfig)
 	if err != nil {
 		return beatConfig{}, err
 	}
@@ -181,10 +183,18 @@ func buildOutputConfig(ctx context.Context, client k8s.Client, assoc commonv1.As
 	return outputConfig, caVolume, clientCertVolume, nil
 }
 
-func mergeConfig(rawConfig string, config map[string]any) ([]byte, error) {
+// mergeConfig merges the base config, the user config and the generated config, in this order. Lists are appended,
+// except the modules, see settings.MergeModules. The user config must have passed validations.ValidateOutput, which
+// beatUserConfig ensures, as its output settings are merged with the generated ones instead of being replaced.
+func mergeConfig(beatName string, rawConfig string, userConfig *settings.CanonicalConfig, config map[string]any) ([]byte, error) {
 	cfg, err := settings.ParseConfig([]byte(rawConfig))
 	if err != nil {
 		return nil, err
+	}
+
+	cfg, err = settings.MergeModules(cfg, userConfig, []string{beatName, "modules"}, validations.ModuleConnectionKeys)
+	if err != nil {
+		return nil, fmt.Errorf("while merging the user configuration of %s: %w", beatName, err)
 	}
 
 	outputCfg, err := settings.NewCanonicalConfigFrom(config)

@@ -650,7 +650,8 @@ func currentVersion(current esv1.Elasticsearch) (version.Version, *field.Error) 
 }
 
 func validMonitoring(es esv1.Elasticsearch) field.ErrorList {
-	return stackmon.Validate(&es, es.Spec.Version, stackmon.MinStackVersion)
+	errs := stackmon.Validate(&es, es.Spec.Version, stackmon.MinStackVersion)
+	return append(errs, stackmon.ValidateConfigs(es.Spec.Monitoring, stackmon.ElasticsearchModules)...)
 }
 
 func validAssociations(es esv1.Elasticsearch) field.ErrorList {

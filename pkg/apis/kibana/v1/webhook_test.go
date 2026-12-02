@@ -395,6 +395,25 @@ func TestWebhook(t *testing.T) {
 			),
 		},
 		{
+			Name:      "invalid-stackmon-config-output",
+			Operation: admissionv1.Create,
+			Object: func(t *testing.T, uid string) []byte {
+				t.Helper()
+				ent := mkKibana(uid)
+				ent.Spec.Monitoring = commonv1.Monitoring{Metrics: commonv1.MetricsMonitoring{
+					ElasticsearchRefs: []commonv1.ObjectSelector{{Name: "esmonname", Namespace: "esmonns"}},
+					Config:            &commonv1.Config{Data: map[string]any{"output.logstash.hosts": []any{"ls:5044"}}},
+				}}
+				ent.Spec.ElasticsearchRef = commonv1.ElasticsearchSelector{
+					Name: "esname", Namespace: "esns",
+				}
+				return serialize(t, ent)
+			},
+			Check: test.ValidationWebhookFailed(
+				`spec.monitoring.metrics.config.output.logstash: Forbidden: Only the elasticsearch output can be configured`,
+			),
+		},
+		{
 			Name:      "invalid-stackmon-ref-with-name",
 			Operation: admissionv1.Create,
 			Object: func(t *testing.T, uid string) []byte {

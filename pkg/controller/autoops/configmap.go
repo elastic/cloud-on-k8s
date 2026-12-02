@@ -167,46 +167,18 @@ func (r *AgentPolicyReconciler) ReconcileAutoOpsESConfigMap(ctx context.Context,
 	return reconciled, nil
 }
 
-// hasUserAutoOpsESModules reports whether any of the supplied configs defines at least one
-// autoops_es module entry under receivers.metricbeatreceiver.metricbeat.modules. When true
-// the operator skips injecting its own default modules so the user has full control over
-// which autoops_es data is collected (e.g. to drop the Templates module).
-// A user config that only adds non-autoops_es modules returns false and the operator still
-// injects its own defaults alongside the user's entries.
-func hasUserAutoOpsESModules(cfgs ...*settings.CanonicalConfig) bool {
-	for _, cfg := range cfgs {
-		if cfg == nil {
-			continue
-		}
-		var raw map[string]any
-		if err := cfg.Unpack(&raw); err != nil {
-			continue
-		}
-		for _, m := range autoopsModules(raw) {
-			mod, ok := m.(map[string]any)
-			if ok && mod["module"] == "autoops_es" {
-				return true
-			}
-		}
-	}
-	return false
-}
+// autoOpsModulesPath is the path of the modules list in the agent configuration.
+var autoOpsModulesPath = []string{"receivers", "metricbeatreceiver", "metricbeat", "modules"}
+
+// autoOpsESModule is the name of the module collecting Elasticsearch data.
+const autoOpsESModule = "autoops_es"
 
 // injectModuleConnectionSettings walks every autoops_es module entry in the merged config
 // and injects the hosts and ssl fields. This is done post-merge because module entries may
 // come from either the operator defaults or the user, while SSL paths are per-ES and only
 // known at reconcile time.
 func injectModuleConnectionSettings(cfg *settings.CanonicalConfig, sslEnabled bool, caCertPath, clientCertPath, clientKeyPath string) (*settings.CanonicalConfig, error) {
-	var raw map[string]any
-	if err := cfg.Unpack(&raw); err != nil {
-		return nil, fmt.Errorf("while unpacking config: %w", err)
-	}
-
-	for _, m := range autoopsModules(raw) {
-		mod, ok := m.(map[string]any)
-		if !ok || mod["module"] != "autoops_es" {
-			continue
-		}
+	return settings.UpdateModules(cfg, autoOpsModulesPath, autoOpsESModule, func(mod map[string]any) {
 		mod["hosts"] = "${env:AUTOOPS_ES_URL}"
 		ssl := map[string]any{}
 		if sslEnabled {
@@ -220,28 +192,7 @@ func injectModuleConnectionSettings(cfg *settings.CanonicalConfig, sslEnabled bo
 			ssl["verification_mode"] = "none"
 		}
 		mod["ssl"] = ssl
-	}
-
-	return settings.NewCanonicalConfigFrom(raw)
-}
-
-// autoopsModules extracts the modules slice at receivers.metricbeatreceiver.metricbeat.modules.
-// Returns nil if the path does not exist or is not a slice.
-func autoopsModules(raw map[string]any) []any {
-	receivers, ok := raw["receivers"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	mbr, ok := receivers["metricbeatreceiver"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	mb, ok := mbr["metricbeat"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	modules, _ := mb["modules"].([]any)
-	return modules
+	})
 }
 
 // buildAutoOpsESConfigMap builds the expected ConfigMap for autoops configuration.
@@ -289,7 +240,7 @@ func buildAutoOpsESConfigMap(policy autoopsv1alpha1.AutoOpsAgentPolicy, es esv1.
 	// does supply modules the operator's defaults are intentionally omitted, giving the user
 	// full control over which data is collected.
 	var defaultModulesCfg *settings.CanonicalConfig
-	if !hasUserAutoOpsESModules(userCfg, userSecretCfg) {
+	if !settings.HasModule(autoOpsESModule, autoOpsModulesPath, userCfg, userSecretCfg) {
 		defaultModulesCfg, err = settings.ParseConfig([]byte(autoOpsDefaultModulesConfig))
 		if err != nil {
 			return corev1.ConfigMap{}, fmt.Errorf("while parsing default modules config: %w", err)
