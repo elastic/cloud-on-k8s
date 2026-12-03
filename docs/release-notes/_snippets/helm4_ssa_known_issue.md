@@ -25,6 +25,4 @@ With this option, Helm 4 uses client-side apply, the same as Helm 3.
 
 Do not use `--force-conflicts` on clusters that an `ElasticsearchAutoscaler` manages. It resets the node count and resources that the autoscaler set to the chart values, and the autoscaler then changes them again.
 
-After you upgrade to ECK 3.6.0, follow the Helm 4 migration steps in the ECK 3.6.0 documentation to use Server-Side Apply again.
-
 ::::
