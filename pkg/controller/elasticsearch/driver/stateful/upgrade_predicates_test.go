@@ -266,9 +266,11 @@ func TestUpgradePodsDeletion_Delete(t *testing.T) {
 		esAnnotations   map[string]string
 	}
 	tests := []struct {
-		name                         string
-		fields                       fields
-		deleted                      []string
+		name    string
+		fields  fields
+		deleted []string
+		// pending are the Pods expected to be reported as waiting for their node shutdown to complete
+		pending                      []string
 		wantErr                      bool
 		wantShardsAllocationDisabled bool
 	}{
@@ -1120,6 +1122,7 @@ func TestUpgradePodsDeletion_Delete(t *testing.T) {
 				podFilter:      nothing,
 			},
 			deleted:                      []string{},
+			pending:                      []string{"masters-0"},
 			wantErr:                      false,
 			wantShardsAllocationDisabled: false,
 		},
@@ -1159,6 +1162,160 @@ func TestUpgradePodsDeletion_Delete(t *testing.T) {
 			wantErr:                      false,
 			wantShardsAllocationDisabled: false,
 		},
+		{
+			// nodes-2 is the first candidate, its shutdown is in progress: the two others are deleted without waiting for it
+			// see https://github.com/elastic/cloud-on-k8s/issues/9655
+			name: "Node shutdown API: a Pod whose shutdown is not complete does not hold the Pods after it",
+			fields: fields{
+				esVersion: "7.15.2",
+				upgradeTestPods: newUpgradeTestPods(
+					newTestPod("masters-0").withRoles(esv1.MasterRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-3").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-2").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+					newTestPod("nodes-1").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+					newTestPod("nodes-0").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+				),
+				shutdowns: map[string]client.NodeShutdown{
+					"nodes-2": {Status: client.ShutdownInProgress},
+					"nodes-1": {Status: client.ShutdownComplete},
+					"nodes-0": {Status: client.ShutdownComplete},
+				},
+				maxUnavailable: 3,
+				shardLister:    migration.NewFakeShardLister(client.Shards{}),
+				health:         client.Health{Status: esv1.ElasticsearchGreenHealth},
+				podFilter:      nothing,
+			},
+			deleted:                      []string{"nodes-1", "nodes-0"},
+			pending:                      []string{"nodes-2"},
+			wantErr:                      false,
+			wantShardsAllocationDisabled: false,
+		},
+		{
+			name: "Node shutdown API: a Pod whose shutdown is not complete is skipped between two Pods that are ready",
+			fields: fields{
+				esVersion: "7.15.2",
+				upgradeTestPods: newUpgradeTestPods(
+					newTestPod("masters-0").withRoles(esv1.MasterRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-3").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-2").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+					newTestPod("nodes-1").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+					newTestPod("nodes-0").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+				),
+				shutdowns: map[string]client.NodeShutdown{
+					"nodes-2": {Status: client.ShutdownComplete},
+					"nodes-1": {Status: client.ShutdownInProgress},
+					"nodes-0": {Status: client.ShutdownComplete},
+				},
+				maxUnavailable: 3,
+				shardLister:    migration.NewFakeShardLister(client.Shards{}),
+				health:         client.Health{Status: esv1.ElasticsearchGreenHealth},
+				podFilter:      nothing,
+			},
+			deleted:                      []string{"nodes-2", "nodes-0"},
+			pending:                      []string{"nodes-1"},
+			wantErr:                      false,
+			wantShardsAllocationDisabled: false,
+		},
+		{
+			name: "Node shutdown API: no Pod is deleted if no shutdown is complete",
+			fields: fields{
+				esVersion: "7.15.2",
+				upgradeTestPods: newUpgradeTestPods(
+					newTestPod("masters-0").withRoles(esv1.MasterRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-3").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-2").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+					newTestPod("nodes-1").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+					newTestPod("nodes-0").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+				),
+				shutdowns: map[string]client.NodeShutdown{
+					"nodes-2": {Status: client.ShutdownInProgress},
+					"nodes-1": {Status: client.ShutdownInProgress},
+					"nodes-0": {Status: client.ShutdownInProgress},
+				},
+				maxUnavailable: 3,
+				shardLister:    migration.NewFakeShardLister(client.Shards{}),
+				health:         client.Health{Status: esv1.ElasticsearchGreenHealth},
+				podFilter:      nothing,
+			},
+			deleted:                      []string{},
+			pending:                      []string{"nodes-2", "nodes-1", "nodes-0"},
+			wantErr:                      false,
+			wantShardsAllocationDisabled: false,
+		},
+		{
+			name: "Node shutdown API: a stalled shutdown does not hold the Pods after it",
+			fields: fields{
+				esVersion: "7.15.2",
+				upgradeTestPods: newUpgradeTestPods(
+					newTestPod("masters-0").withRoles(esv1.MasterRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-3").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-2").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-1").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+					newTestPod("nodes-0").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+				),
+				shutdowns: map[string]client.NodeShutdown{
+					"nodes-1": {Status: client.ShutdownStalled},
+					"nodes-0": {Status: client.ShutdownComplete},
+				},
+				maxUnavailable: 2,
+				shardLister:    migration.NewFakeShardLister(client.Shards{}),
+				health:         client.Health{Status: esv1.ElasticsearchGreenHealth},
+				podFilter:      nothing,
+			},
+			deleted:                      []string{"nodes-0"},
+			pending:                      []string{"nodes-1"},
+			wantErr:                      false,
+			wantShardsAllocationDisabled: false,
+		},
+		{
+			name: "Node shutdown API: maxUnavailable still limits the deletions when all the shutdowns are complete",
+			fields: fields{
+				esVersion: "7.15.2",
+				upgradeTestPods: newUpgradeTestPods(
+					newTestPod("masters-0").withRoles(esv1.MasterRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-3").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-2").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+					newTestPod("nodes-1").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+					newTestPod("nodes-0").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+				),
+				shutdowns: map[string]client.NodeShutdown{
+					"nodes-2": {Status: client.ShutdownComplete},
+					"nodes-1": {Status: client.ShutdownComplete},
+					"nodes-0": {Status: client.ShutdownComplete},
+				},
+				maxUnavailable: 2,
+				shardLister:    migration.NewFakeShardLister(client.Shards{}),
+				health:         client.Health{Status: esv1.ElasticsearchGreenHealth},
+				podFilter:      nothing,
+			},
+			deleted:                      []string{"nodes-2", "nodes-1"},
+			wantErr:                      false,
+			wantShardsAllocationDisabled: false,
+		},
+		{
+			// nodes-1 is not a member of the cluster: its shutdown cannot be requested
+			name: "Node shutdown API: an error stops the deletions, including the ones of the Pods that are ready",
+			fields: fields{
+				esVersion: "7.15.2",
+				upgradeTestPods: newUpgradeTestPods(
+					newTestPod("masters-0").withRoles(esv1.MasterRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-3").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-2").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(false).isInCluster(true),
+					newTestPod("nodes-1").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(false),
+					newTestPod("nodes-0").withRoles(esv1.DataRole).isHealthy(true).needsUpgrade(true).isInCluster(true),
+				),
+				shutdowns: map[string]client.NodeShutdown{
+					"nodes-0": {Status: client.ShutdownComplete},
+				},
+				maxUnavailable: 2,
+				shardLister:    migration.NewFakeShardLister(client.Shards{}),
+				health:         client.Health{Status: esv1.ElasticsearchGreenHealth},
+				podFilter:      nothing,
+			},
+			deleted:                      []string{},
+			wantErr:                      true,
+			wantShardsAllocationDisabled: false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1196,6 +1353,19 @@ func TestUpgradePodsDeletion_Delete(t *testing.T) {
 			}
 			assert.ElementsMatch(t, names(deleted), tt.deleted, tt.name)
 			assert.Equal(t, tt.wantShardsAllocationDisabled, esClient.DisableReplicaShardsAllocationCalled, tt.name)
+			// the Pods held by their node shutdown are reported as such in the status, the deleted ones as deleted
+			var pending, reportedDeleted []string
+			for _, node := range ctx.reconcileState.UpgradeReporter.Merge(esv1.UpgradeOperation{}).Nodes {
+				switch {
+				case node.Status == "DELETED":
+					reportedDeleted = append(reportedDeleted, node.Name)
+				case node.Message != nil && *node.Message == pendingShutdownMessage:
+					assert.Equal(t, "PENDING", node.Status, node.Name)
+					pending = append(pending, node.Name)
+				}
+			}
+			assert.ElementsMatch(t, tt.pending, pending, tt.name)
+			assert.ElementsMatch(t, tt.deleted, reportedDeleted, tt.name)
 		})
 	}
 }
