@@ -338,3 +338,65 @@ func Test_ValidOperatorLicenseKey(t *testing.T) {
 		})
 	}
 }
+
+// Test_CurrentEnterpriseLicense_Renewal checks that a renewal replaces the current license only when it can be used,
+// so that the expiry of the current license keeps signaling a failed renewal.
+func Test_CurrentEnterpriseLicense_Renewal(t *testing.T) {
+	privKey, err := x509.ParsePKCS1PrivateKey(privateKeyFixture)
+	require.NoError(t, err)
+	now := time.Now()
+
+	signed := func(uid string, start, expiry time.Time, tamper bool) client.Object {
+		l := licenseFixtureV3
+		l.License.UID = uid
+		l.License.StartDateInMillis = chrono.ToMillis(start)
+		l.License.ExpiryDateInMillis = chrono.ToMillis(expiry)
+		sig, err := NewSigner(privKey).Sign(l)
+		require.NoError(t, err)
+		if tamper {
+			l.License.ExpiryDateInMillis += 1000
+		}
+		obj := asClientObject(withSignature(l, sig))
+		obj.SetName(uid)
+		return obj
+	}
+	current := func() client.Object {
+		return signed("current", now.Add(-time.Hour), now.Add(24*time.Hour), false)
+	}
+	nextYear := now.Add(365 * 24 * time.Hour)
+
+	tests := []struct {
+		name    string
+		renewal client.Object
+		wantUID string
+	}{
+		{
+			name:    "valid renewal replaces the current license",
+			renewal: signed("renewal", now.Add(-time.Minute), nextYear, false),
+			wantUID: "renewal",
+		},
+		{
+			name:    "renewal with a bad signature keeps the current license",
+			renewal: signed("renewal", now.Add(-time.Minute), nextYear, true),
+			wantUID: "current",
+		},
+		{
+			name:    "renewal that has not started keeps the current license",
+			renewal: signed("renewal", now.Add(time.Hour), nextYear, false),
+			wantUID: "current",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lc := &checker{
+				k8sClient:         k8s.NewFakeClient(current(), tt.renewal),
+				operatorNamespace: testNS,
+				publicKey:         publicKeyBytesFixture(t),
+			}
+			got, err := lc.CurrentEnterpriseLicense(context.Background())
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			require.Equal(t, tt.wantUID, got.License.UID)
+		})
+	}
+}

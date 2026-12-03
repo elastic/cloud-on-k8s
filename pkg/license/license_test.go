@@ -6,9 +6,12 @@ package license
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -16,7 +19,9 @@ import (
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	commonlicense "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/license"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/chrono"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/metrics"
 )
 
 func TestToMap(t *testing.T) {
@@ -146,4 +151,120 @@ func TestMaxEnterpriseResourceUnits(t *testing.T) {
 		},
 	})
 	assert.EqualValues(t, 5, maxERUs)
+}
+
+func resetLicenseStateGauges() {
+	metrics.LicensingEnterpriseEnabledGauge.Reset()
+	metrics.LicensingExpiryTimestampGauge.Reset()
+}
+
+func assertLicenseStateMetrics(t *testing.T, wantEnabled float64, wantExpiry *time.Time, wantLevel string) {
+	t.Helper()
+	assert.Equal(t, wantEnabled, testutil.ToFloat64(metrics.LicensingEnterpriseEnabledGauge.WithLabelValues()))
+	if wantExpiry == nil {
+		assert.Equal(t, 0, testutil.CollectAndCount(metrics.LicensingExpiryTimestampGauge))
+		return
+	}
+	expected := fmt.Sprintf(`
+# HELP elastic_licensing_expiry_timestamp_seconds Expiry date of the operator license as Unix timestamp in seconds
+# TYPE elastic_licensing_expiry_timestamp_seconds gauge
+elastic_licensing_expiry_timestamp_seconds{license_level=%q} %d
+`, wantLevel, wantExpiry.Unix())
+	assert.NoError(t, testutil.CollectAndCompare(metrics.LicensingExpiryTimestampGauge, strings.NewReader(expected)))
+}
+
+func TestReportAsMetrics_LicenseState(t *testing.T) {
+	resetLicenseStateGauges()
+	defer resetLicenseStateGauges()
+	expiry := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
+
+	LicensingInfo{memoryUsage: newMemoryUsage(), EckLicenseLevel: "enterprise", EckLicenseExpiryDate: &expiry}.ReportAsMetrics()
+	assertLicenseStateMetrics(t, 1, &expiry, "enterprise")
+
+	// No reset between the two reports: a stale expiry series must not survive the fallback to Basic.
+	LicensingInfo{memoryUsage: newMemoryUsage(), EckLicenseLevel: defaultOperatorLicenseLevel}.ReportAsMetrics()
+	assertLicenseStateMetrics(t, 0, nil, "")
+}
+
+// TestToInfo_LicenseState runs real trial licenses through ToInfo and ReportAsMetrics to check the two alert
+// signals: the expiry of the license in use, and whether a valid license is in use at all.
+func TestToInfo_LicenseState(t *testing.T) {
+	defer resetLicenseStateGauges()
+	past := time.Now().Add(-60 * 24 * time.Hour)
+
+	report := func(t *testing.T, c k8s.Client) LicensingInfo {
+		t.Helper()
+		info, err := LicensingResolver{operatorNs: operatorNs, client: c}.ToInfo(context.Background(), newMemoryUsage())
+		require.NoError(t, err)
+		info.ReportAsMetrics()
+		return info
+	}
+
+	tests := []struct {
+		name        string
+		setup       func(t *testing.T, c k8s.Client)
+		wantEnabled float64
+	}{
+		{
+			name:        "no license",
+			setup:       func(*testing.T, k8s.Client) {},
+			wantEnabled: 0,
+		},
+		{
+			name:        "valid trial",
+			setup:       func(t *testing.T, c k8s.Client) { t.Helper(); startTrial(t, c) },
+			wantEnabled: 1,
+		},
+		{
+			name: "expired trial",
+			setup: func(t *testing.T, c k8s.Client) {
+				t.Helper()
+				startTrialWith(t, c, func(l *commonlicense.EnterpriseLicense) {
+					l.License.StartDateInMillis = chrono.ToMillis(past)
+					l.License.ExpiryDateInMillis = chrono.ToMillis(past.Add(30 * 24 * time.Hour))
+				}, nil)
+			},
+			wantEnabled: 0,
+		},
+		{
+			name: "trial with a bad signature",
+			setup: func(t *testing.T, c k8s.Client) {
+				t.Helper()
+				startTrialWith(t, c, nil, func(l *commonlicense.EnterpriseLicense) {
+					l.License.ExpiryDateInMillis += 1000
+				})
+			},
+			wantEnabled: 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetLicenseStateGauges()
+			c := k8s.NewFakeClient()
+			tt.setup(t, c)
+
+			info := report(t, c)
+
+			if tt.wantEnabled == 1 {
+				require.NotNil(t, info.EckLicenseExpiryDate)
+				assert.Equal(t, string(commonlicense.LicenseTypeEnterpriseTrial), info.EckLicenseLevel)
+				assertLicenseStateMetrics(t, 1, info.EckLicenseExpiryDate, info.EckLicenseLevel)
+				return
+			}
+			assert.Equal(t, defaultOperatorLicenseLevel, info.EckLicenseLevel)
+			assertLicenseStateMetrics(t, 0, nil, "")
+		})
+	}
+
+	t.Run("removed trial", func(t *testing.T) {
+		resetLicenseStateGauges()
+		c := k8s.NewFakeClient()
+		startTrial(t, c)
+		info := report(t, c)
+		assertLicenseStateMetrics(t, 1, info.EckLicenseExpiryDate, info.EckLicenseLevel)
+
+		require.NoError(t, c.Delete(context.Background(), &corev1.Secret{Namespace: operatorNs, Name: "eck-trial"}))
+		report(t, c)
+		assertLicenseStateMetrics(t, 0, nil, "")
+	})
 }
