@@ -396,13 +396,14 @@ func enableLog4JFormatMsgNoLookups(builder *defaults.PodTemplateBuilder) {
 	}
 }
 
-// Get contents of the script ConfigMap to generate config hash, excluding the suspended_pods.txt, as it may change over time.
+// Get contents of the script ConfigMap to generate config hash, excluding the suspended_pods.txt and the pre-stop
+// allocation delay, as they may change over time without requiring a Pod restart.
 func getScriptsConfigMapContent(cm *corev1.ConfigMap) string {
 	var builder strings.Builder
 	var keys []string
 
 	for k := range cm.Data {
-		if k != initcontainer.SuspendedHostsFile {
+		if k != initcontainer.SuspendedHostsFile && k != PreStopAllocationDelayConfigKey {
 			keys = append(keys, k)
 		}
 	}
