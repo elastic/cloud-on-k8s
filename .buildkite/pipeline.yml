@@ -102,6 +102,14 @@ steps:
     agents:
       provider: "gcp"
 
+  # build all the Dockerfile targets (without publishing) when the Dockerfile is modified
+  - label: ":docker: build all Dockerfile targets"
+    key: "dockerfile-targets-build"
+    if_changed: "build/Dockerfile"
+    command: .buildkite/scripts/build/build-dockerfile-targets.sh
+    agents:
+      provider: "gcp"
+
 
   - group: build e2e-tests
     key: "e2e-tests-image-build"
