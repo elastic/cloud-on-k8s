@@ -15,7 +15,7 @@ For more information, check [Issue #8975](https://github.com/elastic/cloud-on-k8
 
 **Workaround**
 
-If a Helm release that manages Elastic resources uses SSA, disable SSA for that release:
+If a Helm release that manages Elastic resources uses SSA, turn off SSA for that release:
 
 ```sh
 helm upgrade <release> <chart> --server-side=false
