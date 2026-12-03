@@ -145,18 +145,25 @@ func ReconcileResource(params Params) error {
 		return create()
 	}
 
+	expectedMeta, err := meta.Accessor(params.Expected)
+	if err != nil {
+		return err
+	}
+	reconciledMeta, err := meta.Accessor(params.Reconciled)
+	if err != nil {
+		return err
+	}
+	// the controller owner reference may be missing or outdated even if nothing else needs to be updated
+	needsOwnerUpdate := k8s.NeedsControllerReferenceUpdate(reconciledMeta, expectedMeta)
+
 	//nolint:nestif
 	// Update if needed
-	if params.NeedsUpdate() {
+	if params.NeedsUpdate() || needsOwnerUpdate {
 		log.Info("Updating resource")
 		if params.PreUpdate != nil {
 			if err := params.PreUpdate(); err != nil {
 				return err
 			}
-		}
-		reconciledMeta, err := meta.Accessor(params.Reconciled)
-		if err != nil {
-			return err
 		}
 
 		// retain the resource version to avoid unconditional updates
@@ -164,16 +171,10 @@ func ReconcileResource(params Params) error {
 		params.UpdateReconciled()
 		// and set the resource version back into the resource to indicate the state we are basing the update off of
 		reconciledMeta.SetResourceVersion(resourceVersion)
-		// also keep the owner references up to date
-		expectedMeta, err := meta.Accessor(params.Expected)
-		if err != nil {
-			return err
-		}
-		expectedOwners := expectedMeta.GetOwnerReferences()
-		if expectedOwners != nil {
-			// we can safely assume we have just one reference here given that it was created just above
-			// but we don't want to replace wholesale in case a user has set an additional reference
-			k8s.OverrideControllerReference(reconciledMeta, expectedOwners[0])
+		// also keep the controller owner reference up to date,
+		// but don't replace the references wholesale in case a user has set an additional reference
+		if expectedCtrlRef, found := k8s.ControllerReference(expectedMeta); found {
+			k8s.OverrideControllerReference(reconciledMeta, expectedCtrlRef)
 		}
 
 		err = params.Client.Update(params.Context, params.Reconciled) //nolint:ssacrlint // generic helper for non-ECK-CR resources; callers must not pass ECK CRs

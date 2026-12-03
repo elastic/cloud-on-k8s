@@ -248,6 +248,105 @@ func TestReconcileResource(t *testing.T) {
 				require.Equal(t, "newOwner", serverState.OwnerReferences[0].Name)
 			},
 		},
+		{
+			name: "Add owner reference if initially missing, even if no update is needed",
+			args: func() args {
+				return args{
+					Expected:   obj.DeepCopy(),
+					Reconciled: &corev1.Secret{},
+					Owner: &appsv1.Deployment{
+						Namespace: objectKey.Namespace,
+						Name:      "owner",
+					},
+					NeedsUpdate: func() bool {
+						return false
+					},
+					UpdateReconciled: noopModifier,
+				}
+			},
+			initialObjects: []client.Object{
+				&corev1.Secret{
+					Namespace: objectKey.Namespace,
+					Name:      objectKey.Name,
+				},
+			},
+			argAssertion: func(args args) {
+				accessor, err := meta.Accessor(args.Reconciled)
+				require.NoError(t, err)
+				require.Len(t, accessor.GetOwnerReferences(), 1)
+				require.Equal(t, "owner", accessor.GetOwnerReferences()[0].Name)
+			},
+			serverStateAssertion: func(serverState corev1.Secret) {
+				require.Len(t, serverState.OwnerReferences, 1)
+				require.Equal(t, "owner", serverState.OwnerReferences[0].Name)
+			},
+		},
+		{
+			name: "Do not update when the controller owner reference is already the expected one",
+			args: func() args {
+				return args{
+					Expected:   obj.DeepCopy(),
+					Reconciled: &corev1.Secret{},
+					Owner: &appsv1.Deployment{
+						APIVersion: "apps/v1", Kind: "Deployment",
+						Namespace: objectKey.Namespace,
+						Name:      "owner",
+					},
+					NeedsUpdate: func() bool {
+						return false
+					},
+					UpdateReconciled: func() {
+						require.Fail(t, "UpdateReconciled must not be called")
+					},
+				}
+			},
+			initialObjects: []client.Object{
+				&corev1.Secret{
+					Namespace: objectKey.Namespace,
+					Name:      objectKey.Name,
+					OwnerReferences: []metav1.OwnerReference{{
+						APIVersion:         "apps/v1",
+						Kind:               "Deployment",
+						Name:               "owner",
+						Controller:         &trueVal,
+						BlockOwnerDeletion: &trueVal,
+					}},
+				},
+			},
+			serverStateAssertion: func(serverState corev1.Secret) {
+				require.Len(t, serverState.OwnerReferences, 1)
+				require.Equal(t, "owner", serverState.OwnerReferences[0].Name)
+			},
+		},
+		{
+			name: "Preserve additional owner references when the controller one is added",
+			args: func() args {
+				return args{
+					Expected:   obj.DeepCopy(),
+					Reconciled: &corev1.Secret{},
+					Owner: &appsv1.Deployment{
+						Namespace: objectKey.Namespace,
+						Name:      "owner",
+					},
+					NeedsUpdate: func() bool {
+						return false
+					},
+					UpdateReconciled: noopModifier,
+				}
+			},
+			initialObjects: []client.Object{
+				&corev1.Secret{
+					Namespace:       objectKey.Namespace,
+					Name:            objectKey.Name,
+					OwnerReferences: []metav1.OwnerReference{{Name: "user", Controller: nil}},
+				},
+			},
+			serverStateAssertion: func(serverState corev1.Secret) {
+				require.Len(t, serverState.OwnerReferences, 2)
+				require.Equal(t, "user", serverState.OwnerReferences[0].Name)
+				require.Equal(t, "owner", serverState.OwnerReferences[1].Name)
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

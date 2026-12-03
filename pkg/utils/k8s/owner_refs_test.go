@@ -43,6 +43,22 @@ func TestOverrideControllerReference(t *testing.T) {
 			},
 		},
 		{
+			name: "no existing controller preserving existing references",
+			args: args{
+				obj: &corev1.Secret{
+					OwnerReferences: []metav1.OwnerReference{
+						ownerRefFixture("other", false),
+					},
+				},
+				newOwner: ownerRefFixture("obj1", true),
+			},
+			assertion: func(object metav1.Object) {
+				require.Equal(t, object.GetOwnerReferences(), []metav1.OwnerReference{
+					ownerRefFixture("other", false),
+					ownerRefFixture("obj1", true)})
+			},
+		},
+		{
 			name: "replace existing controller",
 			args: args{
 				obj: &corev1.Secret{
@@ -275,6 +291,81 @@ func Test_findOwner(t *testing.T) {
 			if gotIndex != tt.wantIndex {
 				t.Errorf("findOwner() gotIndex = %v, want %v", gotIndex, tt.wantIndex)
 			}
+		})
+	}
+}
+
+func TestNeedsControllerReferenceUpdate(t *testing.T) {
+	ref := func(name string, controller bool) metav1.OwnerReference {
+		return metav1.OwnerReference{APIVersion: "v1", Kind: "some", Name: name, UID: types.UID(name), Controller: &controller}
+	}
+	secret := func(refs ...metav1.OwnerReference) *corev1.Secret {
+		return &corev1.Secret{OwnerReferences: refs}
+	}
+	tests := []struct {
+		name       string
+		reconciled metav1.Object
+		expected   metav1.Object
+		want       bool
+	}{
+		{
+			name:       "no controller reference on the reconciled object",
+			reconciled: secret(),
+			expected:   secret(ref("owner", true)),
+			want:       true,
+		},
+		{
+			name:       "only a non controller reference on the reconciled object",
+			reconciled: secret(ref("other", false)),
+			expected:   secret(ref("owner", true)),
+			want:       true,
+		},
+		{
+			name:       "different controller reference",
+			reconciled: secret(ref("old", true)),
+			expected:   secret(ref("owner", true)),
+			want:       true,
+		},
+		{
+			name:       "same controller reference",
+			reconciled: secret(ref("owner", true)),
+			expected:   secret(ref("owner", true)),
+			want:       false,
+		},
+		{
+			name:       "additional references are ignored",
+			reconciled: secret(ref("other", false), ref("owner", true)),
+			expected:   secret(ref("owner", true)),
+			want:       false,
+		},
+		{
+			name:       "controller is not the first expected reference",
+			reconciled: secret(ref("owner", true)),
+			expected:   secret(ref("other", false), ref("owner", true)),
+			want:       false,
+		},
+		{
+			name:       "no expected controller reference",
+			reconciled: secret(ref("old", true)),
+			expected:   secret(ref("other", false)),
+			want:       false,
+		},
+		{
+			name:       "nil reconciled",
+			reconciled: nil,
+			expected:   secret(ref("owner", true)),
+			want:       false,
+		},
+		{
+			name:       "nil expected",
+			reconciled: secret(),
+			expected:   nil,
+			want:       false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, NeedsControllerReferenceUpdate(tt.reconciled, tt.expected))
 		})
 	}
 }
