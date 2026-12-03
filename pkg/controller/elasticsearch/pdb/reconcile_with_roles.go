@@ -278,6 +278,8 @@ func buildRoleSpecificPDBSpec(
 
 	// Express the allowed disruptions as minAvailable rather than maxUnavailable: managed Kubernetes upgrade
 	// pre-checks (e.g. AKS) reject PDBs with maxUnavailable set to 0.
+	// Note: when the cluster is not green, allowedDisruptions is 0 and minAvailable equals the expected pod count,
+	// which still blocks evictions (and node drains) by design, as evicting from an unhealthy cluster risks data availability.
 	minAvailable := max(0, statefulSets.ExpectedNodeCount()-allowedDisruptions)
 
 	spec := policyv1.PodDisruptionBudgetSpec{
