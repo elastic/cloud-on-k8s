@@ -787,10 +787,10 @@ func Test_validPVCModification(t *testing.T) {
 			name: "elasticsearch-data volume provided by the pod template on both sides: no default claim, explicit claim is a change: error",
 			args: args{
 				current: es([]esv1.NodeSet{{Name: "set1", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
-					Volumes: []corev1.Volume{{Name: volume.ElasticsearchDataVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
+					Volumes: []corev1.Volume{{Name: volume.ElasticsearchDataVolumeName, EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 				}}}}),
 				proposed: es([]esv1.NodeSet{{Name: "set1", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
-					Volumes: []corev1.Volume{{Name: volume.ElasticsearchDataVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
+					Volumes: []corev1.Volume{{Name: volume.ElasticsearchDataVolumeName, EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 				}}, VolumeClaimTemplates: []corev1.PersistentVolumeClaim{volume.DefaultDataVolumeClaim}}}),
 				k8sClient:            k8s.NewFakeClient(),
 				validateStorageClass: true,
