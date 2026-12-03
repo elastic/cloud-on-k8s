@@ -745,6 +745,34 @@ func Test_validPVCModification(t *testing.T) {
 			},
 		},
 		{
+			name: "explicit 2Gi default claim removed after the StatefulSet was expanded to 2Gi: error",
+			args: args{
+				current:  es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "2Gi")}}}),
+				proposed: es([]esv1.NodeSet{{Name: "set1"}}),
+				k8sClient: k8s.NewFakeClient(
+					&appsv1.StatefulSet{
+						Namespace: "ns", Name: "cluster-es-set1",
+						Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "2Gi")}},
+					}),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: "decreasing storage size is not supported",
+		},
+		{
+			name: "explicit 2Gi default claim removed while the StatefulSet is still at 1Gi (rollback): ok",
+			args: args{
+				current:  es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "2Gi")}}}),
+				proposed: es([]esv1.NodeSet{{Name: "set1"}}),
+				k8sClient: k8s.NewFakeClient(
+					&appsv1.StatefulSet{
+						Namespace: "ns", Name: "cluster-es-set1",
+						Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "1Gi")}},
+					}),
+				validateStorageClass: true,
+			},
+		},
+		{
 			name: "storage decrease via explicit default claim on a nodeSet created without claims: error",
 			args: args{
 				current:              es([]esv1.NodeSet{{Name: "set1"}}),
