@@ -446,7 +446,9 @@ func (b Builder) UpgradeTestSteps(k *test.K8sClient) test.StepList {
 				}
 				maps.Copy(agent.Annotations, b.Agent.Annotations)
 				// Apply the same OCP-specific security context and Fleet check-in backoff that RuntimeObjects() applies on
-				// creation so the spec stays consistent and no spurious pending changes are detected.
+				// creation so the spec stays consistent and no spurious pending changes are detected. Note that elastic-agent
+				// only reads fleet.checkin from the config file on initial enrollment, so this does not change the backoff of
+				// an already-enrolled Agent.
 				agent.Spec = b.withOCPSecurityContext().withFleetCheckinBackoff().Agent.Spec
 				if err := k.Client.Update(context.Background(), &agent); err != nil {
 					return err

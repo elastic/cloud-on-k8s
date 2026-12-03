@@ -17,6 +17,7 @@ import (
 
 	agentv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/agent/v1alpha1"
 	v1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	"github.com/elastic/cloud-on-k8s/v3/test/e2e/test"
 	"github.com/elastic/cloud-on-k8s/v3/test/e2e/test/agent"
@@ -319,7 +320,25 @@ func fleetPoliciesConfig(t *testing.T, agentVersion string, fleetPoliciesYAML []
 		if !ok {
 			t.Fatalf("Unexpected Fleet policy: %v", p)
 		}
-		policy["overrides"] = map[string]any{"agent": map[string]any{"monitoring": map[string]any{"metrics_period": "10s"}}}
+		overrides := settings.MustNewSingleValue("agent.monitoring.metrics_period", "10s")
+		if existing, exists := policy["overrides"]; exists && existing != nil {
+			existingMap, ok := existing.(map[string]any)
+			if !ok {
+				t.Fatalf("Unexpected Fleet policy overrides: %v", existing)
+			}
+			existingCfg, err := settings.NewCanonicalConfigFrom(existingMap)
+			if err != nil {
+				t.Fatalf("Unable to parse Fleet policy overrides: %v", err)
+			}
+			if err := overrides.MergeWith(existingCfg); err != nil {
+				t.Fatalf("Unable to merge Fleet policy overrides: %v", err)
+			}
+		}
+		var merged map[string]any
+		if err := overrides.Unpack(&merged); err != nil {
+			t.Fatalf("Unable to unpack Fleet policy overrides: %v", err)
+		}
+		policy["overrides"] = merged
 	}
 	return cfg
 }
