@@ -158,10 +158,7 @@ func shouldInjectSSLReload(params Params, userCfg *settings.CanonicalConfig) boo
 // getUserConfig extracts the config either from the spec `config` field or from the Secret referenced by spec
 // `configRef` field.
 func getUserConfig(params Params) (*settings.CanonicalConfig, error) {
-	if params.Logstash.Spec.Config != nil {
-		return settings.NewCanonicalConfigFrom(params.Logstash.Spec.Config.Data)
-	}
-	return common.ParseConfigRef(params, &params.Logstash, params.Logstash.Spec.ConfigRef, ConfigFileName)
+	return common.ParseUserConfig(params, &params.Logstash, params.Logstash.Spec.Config, params.Logstash.Spec.ConfigRef, ConfigFileName)
 }
 
 func defaultConfig() *settings.CanonicalConfig {

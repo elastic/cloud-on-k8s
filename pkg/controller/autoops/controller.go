@@ -335,13 +335,25 @@ func (r *AgentPolicyReconciler) reconcileWatches(policy autoopsv1alpha1.AutoOpsA
 	secretNames := []string{policy.Spec.AutoOpsRef.SecretName}
 
 	// Set up dynamic watch for the AutoOpsRef secret.
-	// The configRef watch is managed by common.ParseConfigRef, called unconditionally
-	// in ReconcileAutoOpsESConfigMap, so we do not set it up here.
-	return watches.WatchUserProvidedSecrets(
+	if err := watches.WatchUserProvidedSecrets(
 		watcher,
 		r.dynamicWatches,
 		configSecretWatchName(watcher),
 		secretNames,
+	); err != nil {
+		return err
+	}
+
+	// Set up dynamic watch for the configRef secret, or remove it if configRef is unset.
+	var configRefSecretNames []string
+	if policy.Spec.ConfigRef != nil && policy.Spec.ConfigRef.SecretName != "" {
+		configRefSecretNames = append(configRefSecretNames, policy.Spec.ConfigRef.SecretName)
+	}
+	return watches.WatchUserProvidedSecrets(
+		watcher,
+		r.dynamicWatches,
+		common.ConfigRefWatchName(watcher),
+		configRefSecretNames,
 	)
 }
 
