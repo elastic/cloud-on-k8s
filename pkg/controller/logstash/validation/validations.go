@@ -17,6 +17,7 @@ import (
 	lsv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/logstash/v1alpha1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	volumevalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume/validations"
+	lsvolume "github.com/elastic/cloud-on-k8s/v3/pkg/controller/logstash/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
@@ -146,15 +147,21 @@ func checkPVCchanges(ctx context.Context, current *lsv1alpha1.Logstash, proposed
 		return errs
 	}
 
+	// The default claim is only added to the in-memory object during reconciliation, never stored in the spec.
+	// Resolve it on both sides the same way the driver does, so an explicit claim that matches the default
+	// is not seen as a new or modified claim.
+	currentClaims := lsvolume.AppendDefaultPVCs(current.Spec.VolumeClaimTemplates, current.Spec.PodTemplate.Spec)
+	proposedClaims := lsvolume.AppendDefaultPVCs(proposed.Spec.VolumeClaimTemplates, proposed.Spec.PodTemplate.Spec)
+
 	// Check that no modification was made to the claims, except on storage requests.
 	if !apiequality.Semantic.DeepEqual(
-		claimsWithoutStorageReq(current.Spec.VolumeClaimTemplates),
-		claimsWithoutStorageReq(proposed.Spec.VolumeClaimTemplates),
+		claimsWithoutStorageReq(currentClaims),
+		claimsWithoutStorageReq(proposedClaims),
 	) {
 		errs = append(errs, field.Invalid(field.NewPath("spec").Child("volumeClaimTemplates"), proposed.Spec.VolumeClaimTemplates, pvcImmutableMsg))
 	}
 
-	if err := volumevalidations.ValidateClaimsStorageUpdate(ctx, k8sClient, current.Spec.VolumeClaimTemplates, proposed.Spec.VolumeClaimTemplates, validateStorageClass); err != nil {
+	if err := volumevalidations.ValidateClaimsStorageUpdate(ctx, k8sClient, currentClaims, proposedClaims, validateStorageClass); err != nil {
 		errs = append(errs, field.Invalid(
 			field.NewPath("spec").Child("volumeClaimTemplates"),
 			proposed.Spec.VolumeClaimTemplates,

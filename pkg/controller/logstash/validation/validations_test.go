@@ -5,11 +5,18 @@
 package validation
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-
+	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/utils/ptr"
+
+	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 
 	lsv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/logstash/v1alpha1"
 
@@ -489,6 +496,82 @@ func Test_checkPauseOrchestrationAnnotation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			errList := commonv1.CheckPauseOrchestrationAnnotation(tc.ls)
 			assert.Equal(t, tc.wantErr, len(errList) > 0)
+		})
+	}
+}
+
+func Test_checkPVCchanges(t *testing.T) {
+	expandable := true
+	defaultSC := func(allowExpansion *bool) *storagev1.StorageClass {
+		return &storagev1.StorageClass{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "default-sc",
+				Annotations: map[string]string{"storageclass.kubernetes.io/is-default-class": "true"},
+			},
+			AllowVolumeExpansion: allowExpansion,
+		}
+	}
+	claim := func(size string, mutate func(*corev1.PersistentVolumeClaim)) corev1.PersistentVolumeClaim {
+		c := corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: "logstash-data"},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(size)},
+				},
+			},
+		}
+		if mutate != nil {
+			mutate(&c)
+		}
+		return c
+	}
+	withClaims := func(claims ...corev1.PersistentVolumeClaim) *lsv1alpha1.Logstash {
+		return &lsv1alpha1.Logstash{Spec: lsv1alpha1.LogstashSpec{VolumeClaimTemplates: claims}}
+	}
+	withDataVolume := func() *lsv1alpha1.Logstash {
+		ls := &lsv1alpha1.Logstash{}
+		ls.Spec.PodTemplate.Spec.Volumes = []corev1.Volume{{
+			Name:         "logstash-data",
+			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		}}
+		return ls
+	}
+
+	tests := []struct {
+		name     string
+		sc       *storagev1.StorageClass
+		current  *lsv1alpha1.Logstash
+		proposed *lsv1alpha1.Logstash
+		wantErr  bool
+	}{
+		{name: "no claims on both sides", sc: defaultSC(&expandable), current: withClaims(), proposed: withClaims()},
+		{name: "explicit claim equal to default", sc: defaultSC(&expandable), current: withClaims(), proposed: withClaims(claim("1.5Gi", nil))},
+		{name: "explicit claim with larger size", sc: defaultSC(&expandable), current: withClaims(), proposed: withClaims(claim("3Gi", nil))},
+		{name: "larger size, storage class without expansion", sc: defaultSC(nil), current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErr: true},
+		{
+			name: "explicit claim with storage class name", sc: defaultSC(&expandable), current: withClaims(),
+			proposed: withClaims(claim("1.5Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = ptr.To("other") })),
+			wantErr:  true,
+		},
+		{name: "explicit claim with smaller size", sc: defaultSC(&expandable), current: withClaims(), proposed: withClaims(claim("1Gi", nil)), wantErr: true},
+		{name: "proposed pod template adds logstash-data volume", sc: defaultSC(&expandable), current: withClaims(), proposed: withDataVolume(), wantErr: true},
+		{name: "explicit claims increase", sc: defaultSC(&expandable), current: withClaims(claim("1Gi", nil)), proposed: withClaims(claim("2Gi", nil))},
+		{name: "explicit claims decrease", sc: defaultSC(&expandable), current: withClaims(claim("2Gi", nil)), proposed: withClaims(claim("1Gi", nil)), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := k8s.NewFakeClient(tt.sc)
+			errs := checkPVCchanges(context.Background(), tt.current, tt.proposed, client, true)
+			if !tt.wantErr {
+				assert.Empty(t, errs)
+				return
+			}
+			assert.NotEmpty(t, errs)
+			// the reported value is what the user submitted, not the resolved claims
+			for _, e := range errs {
+				assert.Equal(t, tt.proposed.Spec.VolumeClaimTemplates, e.BadValue)
+			}
 		})
 	}
 }
