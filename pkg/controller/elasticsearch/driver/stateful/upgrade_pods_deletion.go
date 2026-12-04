@@ -23,6 +23,8 @@ import (
 )
 
 // Delete runs through a list of potential candidates and select the ones that can be deleted.
+// The candidates are approved by the predicates for a simultaneous deletion: the ones whose node shutdown is not complete
+// yet are skipped, they do not hold the deletion of the others, and are deleted by a later reconciliation.
 // Do not run this function unless driver expectations are met.
 func (ctx *upgradeCtx) Delete() ([]corev1.Pod, error) {
 	log := ulog.FromContext(ctx.parentCtx)
@@ -79,18 +81,30 @@ func (ctx *upgradeCtx) Delete() ([]corev1.Pod, error) {
 	}
 	// TODO: If master is changed into a data node (or the opposite) it must be excluded or we should update m_m_n
 	var deletedPods []corev1.Pod
+	var pendingPods []string
 	for _, podToDelete := range podsToDelete {
 		if err := ctx.handleMasterScaleChange(podToDelete); err != nil {
 			return deletedPods, err
 		}
-		if readyToDelete, err := ctx.readyToDelete(podToDelete); err != nil || !readyToDelete {
+		readyToDelete, err := ctx.readyToDelete(podToDelete)
+		if err != nil {
 			return deletedPods, err
+		}
+		if !readyToDelete {
+			// The node shutdown of this Pod is not complete yet. The predicates approved the Pods after it for a deletion
+			// at the same time as this one, and any subset of the approved Pods is safe to delete: they are not held.
+			pendingPods = append(pendingPods, podToDelete.Name)
+			continue
 		}
 
 		if err := deletePod(ctx.parentCtx, ctx.client, ctx.ES, podToDelete, ctx.expectations, ctx.reconcileState, ctx.deletePodMessage()); err != nil {
 			return deletedPods, err
 		}
 		deletedPods = append(deletedPods, podToDelete)
+	}
+	if len(pendingPods) > 0 {
+		log.Info(pendingShutdownMessage, "pods", pendingPods, "namespace", ctx.ES.Namespace, "es_name", ctx.ES.Name)
+		ctx.reconcileState.RecordNodesToBeUpgradedWithMessage(pendingPods, pendingShutdownMessage)
 	}
 	return deletedPods, nil
 }
@@ -292,6 +306,10 @@ func runPredicates(
 	// All predicates passed!
 	return nil, nil
 }
+
+// pendingShutdownMessage is reported for the Pods that are approved for a rolling upgrade or restart, and whose node
+// shutdown is not complete yet.
+const pendingShutdownMessage = "Waiting for the node shutdown to complete before restarting the node"
 
 func (ctx *upgradeCtx) pendingPodsMessage() string {
 	if ctx.isAnnotationTriggeredRestart {
