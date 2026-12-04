@@ -596,6 +596,38 @@ func Test_checkPVCchanges(t *testing.T) {
 			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
 			proposed: withClaims(claim("1.5Gi", nil), claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
 		},
+		{name: "explicit to explicit zero storage", scs: sc(&expandable), current: withClaims(claim("2Gi", nil)), proposed: withClaims(claim("0", nil)), wantErrs: []string{"must be greater than zero"}},
+		{
+			name: "explicit to explicit empty requests", scs: sc(&expandable), current: withClaims(claim("2Gi", nil)),
+			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = corev1.ResourceList{} })),
+			wantErrs: []string{"must be greater than zero"},
+		},
+		{
+			name: "explicit to explicit nil requests", scs: sc(&expandable), current: withClaims(claim("2Gi", nil)),
+			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
+			wantErrs: []string{"must be greater than zero"},
+		},
+		{
+			name: "explicit to explicit zero storage on non-default claim", scs: sc(&expandable),
+			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
+			proposed: withClaims(claim("0", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
+			wantErrs: []string{"must be greater than zero"},
+		},
+		{
+			name: "current claim with nil requests, unchanged", scs: sc(&expandable),
+			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
+			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
+		},
+		{
+			name: "current claim with nil requests, repaired to positive", scs: sc(&expandable),
+			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
+			proposed: withClaims(claim("2Gi", nil)),
+		},
+		{
+			name: "reordered claims with explicit default", scs: sc(&expandable),
+			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
+			proposed: withClaims(claim("1.5Gi", nil), claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
+		},
 		{name: "explicit claim with smaller size", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
 		{name: "proposed pod template adds logstash-data volume", scs: sc(&expandable), current: withClaims(), proposed: withDataVolume(), wantErrs: []string{immutable}},
 		{name: "explicit claims increase", scs: sc(&expandable), current: withClaims(claim("1Gi", nil)), proposed: withClaims(claim("2Gi", nil))},
