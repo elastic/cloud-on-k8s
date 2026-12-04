@@ -998,3 +998,98 @@ func Test_clientCertsEqual(t *testing.T) {
 		})
 	}
 }
+
+func TestClient_GetClusterState(t *testing.T) {
+	const (
+		expectedPath     = "/_cluster/state/metadata"
+		expectedRawQuery = "filter_path=" + clusterStateFilterPath
+	)
+
+	tests := []struct {
+		name        string
+		version     string
+		statusCode  int
+		apiResponse string
+		want        ClusterState
+		wantCalled  bool
+		wantErr     bool
+	}{
+		{
+			name:       "unsupported in 7.x",
+			version:    "7.17.0",
+			wantCalled: false,
+			wantErr:    true,
+		},
+		{
+			name:        "8.x empty response when file_settings absent",
+			version:     "8.15.0",
+			statusCode:  http.StatusOK,
+			apiResponse: `{}`,
+			want:        ClusterState{},
+			wantCalled:  true,
+		},
+		{
+			name:        "8.x version with null errors",
+			version:     "8.15.0",
+			statusCode:  http.StatusOK,
+			apiResponse: `{"metadata":{"reserved_state":{"file_settings":{"version":42,"errors":null}}}}`,
+			want: ClusterState{
+				Metadata: Metadata{
+					ReservedState: ReservedState{
+						FileSettings: FileSettings{
+							Version: 42,
+						},
+					},
+				},
+			},
+			wantCalled: true,
+		},
+		{
+			name:       "9.x version with errors",
+			version:    "9.0.0",
+			statusCode: http.StatusOK,
+			apiResponse: `{"metadata":{"reserved_state":{"file_settings":{"version":42,"errors":{` +
+				`"version":43,"error_kind":"validation","errors":["invalid setting"]}}}}}`,
+			want: ClusterState{
+				Metadata: Metadata{
+					ReservedState: ReservedState{
+						FileSettings: FileSettings{
+							Version: 42,
+							Errors: &FileSettingsErrors{
+								Version:   43,
+								ErrorKind: "validation",
+								Errors:    []string{"invalid setting"},
+							},
+						},
+					},
+				},
+			},
+			wantCalled: true,
+		},
+		{
+			name:       "503 error",
+			version:    "9.0.0",
+			statusCode: http.StatusServiceUnavailable,
+			wantCalled: true,
+			wantErr:    true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			called := false
+			c := NewMockClient(version.MustParse(tt.version), func(req *http.Request) *http.Response {
+				called = true
+				require.Equal(t, http.MethodGet, req.Method)
+				require.Equal(t, expectedPath, req.URL.Path)
+				require.Equal(t, expectedRawQuery, req.URL.RawQuery)
+				return NewMockResponse(tt.statusCode, req, tt.apiResponse)
+			})
+
+			got, err := c.GetClusterState(t.Context())
+			require.Equal(t, tt.wantCalled, called)
+			require.Equal(t, tt.wantErr, err != nil)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
