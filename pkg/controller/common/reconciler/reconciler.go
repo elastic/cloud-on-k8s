@@ -39,13 +39,16 @@ type Params struct {
 	NeedsUpdate func() bool
 	// NeedsRecreate returns true when the object to be reconciled needs to be deleted and re-created because it cannot be updated.
 	NeedsRecreate func() bool
-	// UpdateReconciled modifies the resource pointed to by Reconciled to reflect the state of Expected
+	// UpdateReconciled modifies the resource pointed to by Reconciled to reflect the state of Expected.
+	// It is not called when only the controller owner reference needs to be updated.
 	UpdateReconciled func()
 	// PreCreate is called just before the creation of the resource.
 	PreCreate func() error
 	// PreUpdate is called just before the update of the resource.
+	// It is not called when only the controller owner reference needs to be updated.
 	PreUpdate func() error
 	// PostUpdate is called immediately after the resource is successfully updated.
+	// It is not called when only the controller owner reference has been updated.
 	PostUpdate func()
 }
 
@@ -153,24 +156,30 @@ func ReconcileResource(params Params) error {
 	if err != nil {
 		return err
 	}
+	needsUpdate := params.NeedsUpdate()
 	// the controller owner reference may be missing or outdated even if nothing else needs to be updated
 	needsOwnerUpdate := k8s.NeedsControllerReferenceUpdate(reconciledMeta, expectedMeta)
 
 	//nolint:nestif
 	// Update if needed
-	if params.NeedsUpdate() || needsOwnerUpdate {
+	if needsUpdate || needsOwnerUpdate {
 		log.Info("Updating resource")
-		if params.PreUpdate != nil {
-			if err := params.PreUpdate(); err != nil {
-				return err
+		// when only the controller owner reference differs, keep the rest of the existing resource as is:
+		// UpdateReconciled may replace the whole resource with the expected one, which would drop
+		// metadata such as annotations, finalizers or additional owner references set by users.
+		if needsUpdate {
+			if params.PreUpdate != nil {
+				if err := params.PreUpdate(); err != nil {
+					return err
+				}
 			}
-		}
 
-		// retain the resource version to avoid unconditional updates
-		resourceVersion := reconciledMeta.GetResourceVersion()
-		params.UpdateReconciled()
-		// and set the resource version back into the resource to indicate the state we are basing the update off of
-		reconciledMeta.SetResourceVersion(resourceVersion)
+			// retain the resource version to avoid unconditional updates
+			resourceVersion := reconciledMeta.GetResourceVersion()
+			params.UpdateReconciled()
+			// and set the resource version back into the resource to indicate the state we are basing the update off of
+			reconciledMeta.SetResourceVersion(resourceVersion)
+		}
 		// also keep the controller owner reference up to date,
 		// but don't replace the references wholesale in case a user has set an additional reference
 		if expectedCtrlRef, found := k8s.ControllerReference(expectedMeta); found {
@@ -181,7 +190,7 @@ func ReconcileResource(params Params) error {
 		if err != nil {
 			return err
 		}
-		if params.PostUpdate != nil {
+		if needsUpdate && params.PostUpdate != nil {
 			params.PostUpdate()
 		}
 		log.Info("Updated resource successfully", resourceVersionKey, params.Reconciled.GetResourceVersion())

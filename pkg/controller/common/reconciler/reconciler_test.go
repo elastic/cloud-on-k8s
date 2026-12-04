@@ -43,6 +43,7 @@ func TestReconcileResource(t *testing.T) {
 		Owner            client.Object
 		NeedsUpdate      func() bool
 		UpdateReconciled func()
+		PostUpdate       func()
 	}
 
 	secretData := map[string][]byte{"bar": []byte("shush")}
@@ -347,6 +348,49 @@ func TestReconcileResource(t *testing.T) {
 				require.Equal(t, "owner", serverState.OwnerReferences[1].Name)
 			},
 		},
+		{
+			name: "Keep the existing resource as is when only the controller owner reference is added",
+			args: func() args {
+				expected := obj.DeepCopy()
+				reconciled := &corev1.Secret{}
+				return args{
+					Expected:   expected,
+					Reconciled: reconciled,
+					Owner: &appsv1.Deployment{
+						Namespace: objectKey.Namespace,
+						Name:      "owner",
+					},
+					NeedsUpdate: func() bool {
+						return false
+					},
+					// replaces the whole resource, as done for PodDisruptionBudgets
+					UpdateReconciled: func() {
+						expected.DeepCopyInto(reconciled)
+					},
+					PostUpdate: func() {
+						require.Fail(t, "PostUpdate must not be called")
+					},
+				}
+			},
+			initialObjects: []client.Object{
+				&corev1.Secret{
+					Namespace:       objectKey.Namespace,
+					Name:            objectKey.Name,
+					Annotations:     map[string]string{"user": "annotation"},
+					Finalizers:      []string{"user/finalizer"},
+					OwnerReferences: []metav1.OwnerReference{{Name: "user", Controller: nil}},
+					Data:            secretData,
+				},
+			},
+			serverStateAssertion: func(serverState corev1.Secret) {
+				require.Equal(t, map[string]string{"user": "annotation"}, serverState.Annotations)
+				require.Equal(t, []string{"user/finalizer"}, serverState.Finalizers)
+				require.Equal(t, secretData, serverState.Data)
+				require.Len(t, serverState.OwnerReferences, 2)
+				require.Equal(t, "user", serverState.OwnerReferences[0].Name)
+				require.Equal(t, "owner", serverState.OwnerReferences[1].Name)
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -360,6 +404,7 @@ func TestReconcileResource(t *testing.T) {
 				Reconciled:       args.Reconciled,
 				NeedsUpdate:      args.NeedsUpdate,
 				UpdateReconciled: args.UpdateReconciled,
+				PostUpdate:       args.PostUpdate,
 			}
 
 			err := ReconcileResource(p)
