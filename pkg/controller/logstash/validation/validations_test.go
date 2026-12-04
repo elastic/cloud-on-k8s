@@ -592,9 +592,11 @@ func Test_checkPVCchanges(t *testing.T) {
 			wantErrs: []string{"must be greater than zero"},
 		},
 		{
+			// Claim order is not normalized: volumeClaimTemplates are immutable and order-sensitive in the StatefulSet.
 			name: "implicit to explicit default claim listed before another claim", scs: sc(&expandable),
 			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
 			proposed: withClaims(claim("1.5Gi", nil), claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
+			wantErrs: []string{immutable},
 		},
 		{name: "explicit to explicit zero storage", scs: sc(&expandable), current: withClaims(claim("2Gi", nil)), proposed: withClaims(claim("0", nil)), wantErrs: []string{"must be greater than zero"}},
 		{
@@ -622,11 +624,6 @@ func Test_checkPVCchanges(t *testing.T) {
 			name: "current claim with nil requests, repaired to positive", scs: sc(&expandable),
 			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
 			proposed: withClaims(claim("2Gi", nil)),
-		},
-		{
-			name: "reordered claims with explicit default", scs: sc(&expandable),
-			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
-			proposed: withClaims(claim("1.5Gi", nil), claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
 		},
 		{name: "explicit claim with smaller size", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
 		{name: "proposed pod template adds logstash-data volume", scs: sc(&expandable), current: withClaims(), proposed: withDataVolume(), wantErrs: []string{immutable}},

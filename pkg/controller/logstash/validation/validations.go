@@ -7,7 +7,6 @@ package validation
 import (
 	"context"
 	"fmt"
-	"sort"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -190,8 +189,7 @@ func checkPVCchanges(ctx context.Context, current *lsv1alpha1.Logstash, proposed
 	return errs
 }
 
-// claimsWithoutStorageReq returns a copy of the given claims sorted by name, with all storage requests set to the empty quantity.
-// Sorting makes the comparison independent of claim order.
+// claimsWithoutStorageReq returns a copy of the given claims with all storage requests set to the empty quantity.
 func claimsWithoutStorageReq(claims []corev1.PersistentVolumeClaim) []corev1.PersistentVolumeClaim {
 	result := make([]corev1.PersistentVolumeClaim, 0, len(claims))
 	for _, claim := range claims {
@@ -202,7 +200,6 @@ func claimsWithoutStorageReq(claims []corev1.PersistentVolumeClaim) []corev1.Per
 		patchedClaim.Spec.Resources.Requests[corev1.ResourceStorage] = resource.Quantity{}
 		result = append(result, patchedClaim)
 	}
-	sort.SliceStable(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result
 }
 

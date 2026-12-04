@@ -68,11 +68,6 @@ func reconcileStatefulSet(params Params, podTemplate corev1.PodTemplateSpec) (*r
 		return results.WithError(err), params.Status
 	}
 
-	if !notFound {
-		// volumeClaimTemplates are immutable and order-sensitive: keep the existing order when the set of claims is unchanged.
-		expected.Spec.VolumeClaimTemplates = orderClaimsLike(expected.Spec.VolumeClaimTemplates, actualStatefulSet.Spec.VolumeClaimTemplates)
-	}
-
 	// Volume expansion is skipped while paused: spec changes (including PVC resizes) are held
 	// until orchestration resumes.
 	if !common.IsOrchestrationPaused(&params.Logstash) {
@@ -184,28 +179,4 @@ func retrieveActualStatefulSet(c k8s.Client, ls logstashv1alpha1.Logstash) (apps
 	}
 
 	return sset, nil
-}
-
-// orderClaimsLike returns the expected claims in the order of the actual claims, provided both contain the same claim names.
-// Otherwise the expected claims are returned unchanged.
-func orderClaimsLike(expected, actual []corev1.PersistentVolumeClaim) []corev1.PersistentVolumeClaim {
-	if len(expected) != len(actual) {
-		return expected
-	}
-	byName := make(map[string]corev1.PersistentVolumeClaim, len(expected))
-	for _, c := range expected {
-		byName[c.Name] = c
-	}
-	if len(byName) != len(expected) {
-		return expected
-	}
-	ordered := make([]corev1.PersistentVolumeClaim, 0, len(actual))
-	for _, a := range actual {
-		c, ok := byName[a.Name]
-		if !ok {
-			return expected
-		}
-		ordered = append(ordered, c)
-	}
-	return ordered
 }
