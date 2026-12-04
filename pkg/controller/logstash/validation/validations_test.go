@@ -542,6 +542,10 @@ func Test_checkPVCchanges(t *testing.T) {
 	}
 
 	noDataVolume := withClaims
+	named := func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = ptr.To("other") }
+	namedSC := func(allowExpansion *bool) []client.Object {
+		return []client.Object{&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "other"}, AllowVolumeExpansion: allowExpansion}}
+	}
 	const (
 		immutable  = pvcImmutableMsg
 		decrease   = "decreasing storage size is not supported"
@@ -556,6 +560,7 @@ func Test_checkPVCchanges(t *testing.T) {
 		// skipSCValidation disables storage class validation
 		skipSCValidation bool
 		listErr          bool
+		getErr           bool
 		current          *lsv1alpha1.Logstash
 		proposed         *lsv1alpha1.Logstash
 		// wantErrs holds one expected detail substring per returned error
@@ -574,6 +579,10 @@ func Test_checkPVCchanges(t *testing.T) {
 			proposed: withClaims(claim("1.5Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = ptr.To("other") })),
 			wantErrs: []string{immutable},
 		},
+		{name: "named storage class growth, class allows expansion", scs: namedSC(&expandable), current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable}},
+		{name: "named storage class growth, class without expansion", scs: namedSC(nil), current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, noExpand}},
+		{name: "named storage class growth, class not found", current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, "cannot retrieve storage class"}},
+		{name: "named storage class growth, lookup fails", scs: namedSC(&expandable), getErr: true, current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, "get failed"}},
 		{name: "explicit claim with smaller size", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
 		{name: "proposed pod template adds logstash-data volume", scs: sc(&expandable), current: withClaims(), proposed: withDataVolume(), wantErrs: []string{immutable}},
 		{name: "explicit claims increase", scs: sc(&expandable), current: withClaims(claim("1Gi", nil)), proposed: withClaims(claim("2Gi", nil))},
@@ -590,6 +599,9 @@ func Test_checkPVCchanges(t *testing.T) {
 			var c k8s.Client = k8s.NewFakeClient(tt.scs...)
 			if tt.listErr {
 				c = failingListClient{Client: c}
+			}
+			if tt.getErr {
+				c = failingGetClient{Client: c}
 			}
 			errs := checkPVCchanges(context.Background(), tt.current, tt.proposed, c, !tt.skipSCValidation)
 			require.Len(t, errs, len(tt.wantErrs))
@@ -610,4 +622,13 @@ type failingListClient struct {
 
 func (failingListClient) List(context.Context, client.ObjectList, ...client.ListOption) error {
 	return errors.New("list failed")
+}
+
+// failingGetClient fails every Get call, e.g. the named storage class lookup.
+type failingGetClient struct {
+	k8s.Client
+}
+
+func (failingGetClient) Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error {
+	return errors.New("get failed")
 }
