@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ghodss/yaml"
 	"k8s.io/apimachinery/pkg/types"
 
 	agentv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/agent/v1alpha1"
@@ -144,6 +143,7 @@ func TestClientAuthRequiredTransition_FleetAgent(t *testing.T) {
 
 	esBuilder := elasticsearch.NewBuilder(name).
 		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod).
 		WithClientAuthenticationRequired().
 		TolerateMutationChecksFailures()
 
@@ -213,6 +213,7 @@ func TestClientAuthRequiredCustomCertificate_FleetAgent(t *testing.T) {
 
 	esBuilder := elasticsearch.NewBuilder(name).
 		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod).
 		WithClientAuthenticationRequired().
 		TolerateMutationChecksFailures()
 
@@ -302,7 +303,8 @@ func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 	caConfigMapName := name + "-client-ca"
 
 	esBuilder := elasticsearch.NewBuilder(name).
-		WithESMasterDataNodes(3, elasticsearch.DefaultResources)
+		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod)
 
 	kbBuilder := kibana.NewBuilder(name).
 		WithElasticsearchRef(esBuilder.Ref()).
@@ -409,7 +411,8 @@ func TestClientAuthRequired_FleetServerToAgent(t *testing.T) {
 	namespace := test.Ctx().ManagedNamespace(0)
 
 	esBuilder := elasticsearch.NewBuilder(name).
-		WithESMasterDataNodes(3, elasticsearch.DefaultResources)
+		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod)
 
 	kbBuilder := kibana.NewBuilder(name).
 		WithElasticsearchRef(esBuilder.Ref()).
@@ -527,17 +530,7 @@ func fleetConfigWithOutputsForKibanaAndPolicies(
 	fleetPoliciesYAML []byte,
 ) map[string]interface{} {
 	t.Helper()
-	cfg := map[string]interface{}{}
-
-	v, err := version.Parse(agentVersion)
-	if err != nil {
-		t.Fatalf("Unable to parse Agent version: %v", err)
-	}
-	if v.GTE(version.MustParse("7.16.0")) {
-		if err := yaml.Unmarshal(fleetPoliciesYAML, &cfg); err != nil {
-			t.Fatalf("Unable to parse Fleet policies: %v", err)
-		}
-	}
+	cfg := fleetPoliciesConfig(t, agentVersion, fleetPoliciesYAML)
 
 	esURL := fmt.Sprintf("https://%s-es-http.%s.svc:9200", esRef.Name, esRef.Namespace)
 
