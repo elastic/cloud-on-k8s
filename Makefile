@@ -426,6 +426,10 @@ docker-build-operator:
 		--platform $(BUILD_PLATFORM) \
 		$(DOCKER_BUILDX_ARGS) -t $(OPERATOR_IMAGE)
 
+# build all the Dockerfile targets of the operator image, without publishing them
+docker-build-operator-all-targets:
+	@ .buildkite/scripts/build/build-dockerfile-targets.sh
+
 drivah-generate-operator:
 	@ build/gen-drivah.toml.sh
 

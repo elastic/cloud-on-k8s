@@ -106,9 +106,10 @@ steps:
   - label: ":docker: build all Dockerfile targets"
     key: "dockerfile-targets-build"
     if_changed: "build/Dockerfile"
-    command: .buildkite/scripts/build/build-dockerfile-targets.sh
+    command: make -C .buildkite TARGET="docker-build-operator-all-targets" ci
     agents:
       provider: "gcp"
+      image: "family/core-ubuntu-2204"
 
 
   - group: build e2e-tests
