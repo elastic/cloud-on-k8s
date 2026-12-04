@@ -90,7 +90,8 @@ type Client interface {
 	GetClusterHealth(ctx context.Context) (Health, error)
 	// GetClusterHealthWaitForAllEvents calls _cluster/health?wait_for_events=languid&timeout=0s
 	GetClusterHealthWaitForAllEvents(ctx context.Context) (Health, error)
-	// GetClusterState calls the _cluster/state api.
+	// GetClusterState calls the _cluster/state/metadata API filtered to reserved_state file_settings
+	// (version and errors).
 	GetClusterState(ctx context.Context) (ClusterState, error)
 	// ReloadSecureSettings will decrypt and re-read the entire keystore, on every cluster node,
 	// but only the reloadable secure settings will be applied
@@ -134,7 +135,7 @@ func Timeout(ctx context.Context, es esv1.Elasticsearch) time.Duration {
 }
 
 // GetFileSettings returns the file-based settings currently configured in Elasticsearch, as reported by the
-// /_cluster/state API.
+// _cluster/state/metadata API filtered to reserved_state file_settings.
 func GetFileSettings(ctx context.Context, c Client) (FileSettings, error) {
 	clusterState, err := c.GetClusterState(ctx)
 	if err != nil {
