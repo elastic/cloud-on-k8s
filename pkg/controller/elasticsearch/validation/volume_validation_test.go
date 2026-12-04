@@ -798,6 +798,19 @@ func Test_validPVCModification(t *testing.T) {
 			wantErr:    true,
 			wantErrMsg: pvcClaimChangedErrMsg,
 		},
+		{
+			name: "elasticsearch-data volume added to the pod template of a nodeSet on the default claim: error",
+			args: args{
+				current: es([]esv1.NodeSet{{Name: "set1"}}),
+				proposed: es([]esv1.NodeSet{{Name: "set1", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+					Volumes: []corev1.Volume{{Name: volume.ElasticsearchDataVolumeName, EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+				}}}}),
+				k8sClient:            k8s.NewFakeClient(),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: pvcClaimChangedErrMsg,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
