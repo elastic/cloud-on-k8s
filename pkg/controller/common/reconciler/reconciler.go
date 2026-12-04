@@ -12,6 +12,7 @@ import (
 	"github.com/pkg/errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,7 +29,9 @@ type Params struct {
 	Context context.Context
 	// Client k8s client to use
 	Client k8s.Client
-	// Owner will be set as the controller reference
+	// Owner will be set as the controller reference. On existing resources, the controller reference is added, or
+	// replaced when any of its fields differs, and an existing reference with the same UID is promoted. Other owner
+	// references are kept. When only the controller reference differs, PreUpdate, UpdateReconciled and PostUpdate are skipped.
 	Owner client.Object
 	// Expected the expected state of the resource going into reconciliation.
 	Expected client.Object
@@ -182,8 +185,8 @@ func ReconcileResource(params Params) error {
 		}
 		// also keep the controller owner reference up to date,
 		// but don't replace the references wholesale in case a user has set an additional reference
-		if expectedCtrlRef, found := k8s.ControllerReference(expectedMeta); found {
-			k8s.OverrideControllerReference(reconciledMeta, expectedCtrlRef)
+		if expectedCtrlRef := metav1.GetControllerOf(expectedMeta); expectedCtrlRef != nil {
+			k8s.OverrideControllerReference(reconciledMeta, *expectedCtrlRef)
 		}
 
 		err = params.Client.Update(params.Context, params.Reconciled) //nolint:ssacrlint // generic helper for non-ECK-CR resources; callers must not pass ECK CRs

@@ -34,33 +34,19 @@ func OverrideControllerReference(obj metav1.Object, newOwner metav1.OwnerReferen
 	obj.SetOwnerReferences(updated)
 }
 
-// ControllerReference returns the controller owner reference (the one with the controller field set to true) of the given
-// object, if any.
-func ControllerReference(obj metav1.Object) (metav1.OwnerReference, bool) {
-	owners := obj.GetOwnerReferences()
-	idx := indexOfCtrlRef(owners)
-	if idx == -1 {
-		return metav1.OwnerReference{}, false
-	}
-	return owners[idx], true
-}
-
 // NeedsControllerReferenceUpdate returns true if the expected object has a controller owner reference which is missing
 // or different on the reconciled object. Other owner references, for example set by a user, are ignored.
 func NeedsControllerReferenceUpdate(reconciled, expected metav1.Object) bool {
 	if reconciled == nil || expected == nil {
 		return false
 	}
-	expectedCtrlRef, found := ControllerReference(expected)
-	if !found {
+	expectedCtrlRef := metav1.GetControllerOfNoCopy(expected)
+	if expectedCtrlRef == nil {
 		// no controller owner reference expected
 		return false
 	}
-	reconciledCtrlRef, found := ControllerReference(reconciled)
-	if !found {
-		return true
-	}
-	return !equality.Semantic.DeepEqual(reconciledCtrlRef, expectedCtrlRef)
+	reconciledCtrlRef := metav1.GetControllerOfNoCopy(reconciled)
+	return reconciledCtrlRef == nil || !equality.Semantic.DeepEqual(*reconciledCtrlRef, *expectedCtrlRef)
 }
 
 func HasOwner(resource, owner metav1.Object) bool {
