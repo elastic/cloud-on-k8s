@@ -6,15 +6,18 @@ package validation
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 
@@ -502,14 +505,14 @@ func Test_checkPauseOrchestrationAnnotation(t *testing.T) {
 
 func Test_checkPVCchanges(t *testing.T) {
 	expandable := true
-	defaultSC := func(allowExpansion *bool) *storagev1.StorageClass {
-		return &storagev1.StorageClass{
+	sc := func(allowExpansion *bool) []client.Object {
+		return []client.Object{&storagev1.StorageClass{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:        "default-sc",
 				Annotations: map[string]string{"storageclass.kubernetes.io/is-default-class": "true"},
 			},
 			AllowVolumeExpansion: allowExpansion,
-		}
+		}}
 	}
 	claim := func(size string, mutate func(*corev1.PersistentVolumeClaim)) corev1.PersistentVolumeClaim {
 		c := corev1.PersistentVolumeClaim{
@@ -538,40 +541,73 @@ func Test_checkPVCchanges(t *testing.T) {
 		return ls
 	}
 
+	noDataVolume := withClaims
+	const (
+		immutable  = pvcImmutableMsg
+		decrease   = "decreasing storage size is not supported"
+		noExpand   = "does not support volume expansion"
+		noDefault  = "no default storage class found"
+		listFailed = "list failed"
+	)
 	tests := []struct {
-		name     string
-		sc       *storagev1.StorageClass
-		current  *lsv1alpha1.Logstash
-		proposed *lsv1alpha1.Logstash
-		wantErr  bool
+		name string
+		// scs are the storage classes known to the client
+		scs []client.Object
+		// skipSCValidation disables storage class validation
+		skipSCValidation bool
+		listErr          bool
+		current          *lsv1alpha1.Logstash
+		proposed         *lsv1alpha1.Logstash
+		// wantErrs holds one expected detail substring per returned error
+		wantErrs []string
 	}{
-		{name: "no claims on both sides", sc: defaultSC(&expandable), current: withClaims(), proposed: withClaims()},
-		{name: "explicit claim equal to default", sc: defaultSC(&expandable), current: withClaims(), proposed: withClaims(claim("1.5Gi", nil))},
-		{name: "explicit claim with larger size", sc: defaultSC(&expandable), current: withClaims(), proposed: withClaims(claim("3Gi", nil))},
-		{name: "larger size, storage class without expansion", sc: defaultSC(nil), current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErr: true},
+		{name: "no claims on both sides", scs: sc(&expandable), current: withClaims(), proposed: withClaims()},
+		{name: "explicit claim equal to default", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("1.5Gi", nil))},
+		{name: "explicit claim equal to default does not query storage classes", current: withClaims(), proposed: withClaims(claim("1.5Gi", nil))},
+		{name: "explicit claim with larger size", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("3Gi", nil))},
+		{name: "larger size, storage class without expansion", scs: sc(nil), current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErrs: []string{noExpand}},
+		{name: "larger size, storage class validation disabled", skipSCValidation: true, current: withClaims(), proposed: withClaims(claim("3Gi", nil))},
+		{name: "larger size, no default storage class", current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErrs: []string{noDefault}},
+		{name: "larger size, storage class lookup fails", scs: sc(&expandable), listErr: true, current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErrs: []string{listFailed}},
 		{
-			name: "explicit claim with storage class name", sc: defaultSC(&expandable), current: withClaims(),
+			name: "explicit claim with storage class name", scs: sc(&expandable), current: withClaims(),
 			proposed: withClaims(claim("1.5Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = ptr.To("other") })),
-			wantErr:  true,
+			wantErrs: []string{immutable},
 		},
-		{name: "explicit claim with smaller size", sc: defaultSC(&expandable), current: withClaims(), proposed: withClaims(claim("1Gi", nil)), wantErr: true},
-		{name: "proposed pod template adds logstash-data volume", sc: defaultSC(&expandable), current: withClaims(), proposed: withDataVolume(), wantErr: true},
-		{name: "explicit claims increase", sc: defaultSC(&expandable), current: withClaims(claim("1Gi", nil)), proposed: withClaims(claim("2Gi", nil))},
-		{name: "explicit claims decrease", sc: defaultSC(&expandable), current: withClaims(claim("2Gi", nil)), proposed: withClaims(claim("1Gi", nil)), wantErr: true},
+		{name: "explicit claim with smaller size", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
+		{name: "proposed pod template adds logstash-data volume", scs: sc(&expandable), current: withClaims(), proposed: withDataVolume(), wantErrs: []string{immutable}},
+		{name: "explicit claims increase", scs: sc(&expandable), current: withClaims(claim("1Gi", nil)), proposed: withClaims(claim("2Gi", nil))},
+		{name: "explicit claims decrease", scs: sc(&expandable), current: withClaims(claim("2Gi", nil)), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
+		// reverse transitions: the proposed object drops its explicit claim or pod volume
+		{name: "remove explicit claim equal to default", scs: sc(&expandable), current: withClaims(claim("1.5Gi", nil)), proposed: noDataVolume()},
+		{name: "remove explicit claim below default", scs: sc(&expandable), current: withClaims(claim("1Gi", nil)), proposed: noDataVolume()},
+		{name: "remove explicit claim below default, storage class without expansion", scs: sc(nil), current: withClaims(claim("1Gi", nil)), proposed: noDataVolume(), wantErrs: []string{noExpand}},
+		{name: "remove explicit claim above default", scs: sc(&expandable), current: withClaims(claim("3Gi", nil)), proposed: noDataVolume(), wantErrs: []string{decrease}},
+		{name: "remove logstash-data pod volume", scs: sc(&expandable), current: withDataVolume(), proposed: noDataVolume(), wantErrs: []string{immutable, "volume claim templates can only have their storage requests increased"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := k8s.NewFakeClient(tt.sc)
-			errs := checkPVCchanges(context.Background(), tt.current, tt.proposed, client, true)
-			if !tt.wantErr {
-				assert.Empty(t, errs)
-				return
+			var c k8s.Client = k8s.NewFakeClient(tt.scs...)
+			if tt.listErr {
+				c = failingListClient{Client: c}
 			}
-			assert.NotEmpty(t, errs)
-			// the reported value is what the user submitted, not the resolved claims
-			for _, e := range errs {
+			errs := checkPVCchanges(context.Background(), tt.current, tt.proposed, c, !tt.skipSCValidation)
+			require.Len(t, errs, len(tt.wantErrs))
+			for i, e := range errs {
+				assert.Equal(t, "spec.volumeClaimTemplates", e.Field)
+				assert.Contains(t, e.Detail, tt.wantErrs[i])
+				// the reported value is what the user submitted, not the resolved claims
 				assert.Equal(t, tt.proposed.Spec.VolumeClaimTemplates, e.BadValue)
 			}
 		})
 	}
+}
+
+// failingListClient fails every List call, e.g. the storage class lookup.
+type failingListClient struct {
+	k8s.Client
+}
+
+func (failingListClient) List(context.Context, client.ObjectList, ...client.ListOption) error {
+	return errors.New("list failed")
 }
