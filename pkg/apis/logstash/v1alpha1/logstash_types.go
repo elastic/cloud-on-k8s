@@ -413,6 +413,10 @@ func (lsmon *LogstashMonitoringAssociation) AssociationID() string {
 	return lsmon.ref.ToID()
 }
 
+func (l *Logstash) GetMonitoring() commonv1.Monitoring {
+	return l.Spec.Monitoring
+}
+
 func (l *Logstash) GetMonitoringMetricsRefs() []commonv1.ObjectSelector {
 	return l.Spec.Monitoring.Metrics.ElasticsearchRefs
 }

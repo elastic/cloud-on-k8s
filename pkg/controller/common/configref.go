@@ -117,43 +117,78 @@ func ParseConfigMapOrSecretRefToConfig(
 		}
 	}
 
-	var data []byte
-	var parseEventAction, source string
-
 	switch {
 	case secretNsn != nil:
-		var secret corev1.Secret
-		if err := driver.K8sClient().Get(context.Background(), *secretNsn, &secret); err != nil {
-			return nil, err
+		parsed, err := ParseSecretConfig(context.Background(), driver.K8sClient(), *secretNsn, key, refName, configOptions)
+		switch {
+		case errors.Is(err, ErrMissingConfigKey):
+			k8s.EmitEvent(driver.Recorder(), resource, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionGetSecret, err.Error())
+		case errors.Is(err, ErrInvalidConfig):
+			// the parsing error is not part of the event, as it may quote the content of the secret
+			msg := fmt.Sprintf("unable to parse %s in %s", key, secretSource(refName, *secretNsn))
+			k8s.EmitEvent(driver.Recorder(), resource, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionParseSecret, msg)
 		}
-		d, exists := secret.Data[key]
-		if !exists {
-			msg := fmt.Sprintf("unable to retrieve %s secret %s/%s: missing key %s", refName, namespace, ref.SecretName, key)
-			k8s.EmitEvent(driver.Recorder(), resource, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionGetSecret, msg)
-			return nil, errors.New(msg)
-		}
-		data, parseEventAction, source = d, events.EventActionParseSecret, fmt.Sprintf("%s secret %s/%s", refName, namespace, ref.SecretName)
+		return parsed, err
 	case configMapNsn != nil:
 		var cm corev1.ConfigMap
 		if err := driver.K8sClient().Get(context.Background(), *configMapNsn, &cm); err != nil {
 			return nil, err
 		}
+		source := fmt.Sprintf("%s configmap %s/%s", refName, namespace, ref.ConfigMapName)
 		d, exists := cm.Data[key]
 		if !exists {
-			msg := fmt.Sprintf("unable to retrieve %s configmap %s/%s: missing key %s", refName, namespace, ref.ConfigMapName, key)
+			msg := fmt.Sprintf("unable to retrieve %s: missing key %s", source, key)
 			k8s.EmitEvent(driver.Recorder(), resource, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionGetConfigMap, msg)
 			return nil, errors.New(msg)
 		}
-		data, parseEventAction, source = []byte(d), events.EventActionParseConfigMap, fmt.Sprintf("%s configmap %s/%s", refName, namespace, ref.ConfigMapName)
+		parsed, err := uyaml.NewConfig([]byte(d), configOptions...)
+		if err != nil {
+			msg := fmt.Sprintf("unable to parse %s in %s", key, source)
+			k8s.EmitEvent(driver.Recorder(), resource, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionParseConfigMap, msg)
+			return nil, errors.Wrap(err, msg)
+		}
+		return parsed, nil
 	default:
 		return nil, nil
 	}
+}
 
-	parsed, err := uyaml.NewConfig(data, configOptions...)
+var (
+	// ErrMissingConfigKey: the secret does not have the key.
+	ErrMissingConfigKey = errors.New("missing key")
+	// ErrInvalidConfig: the content of the key cannot be parsed.
+	ErrInvalidConfig = errors.New("unable to parse")
+)
+
+// secretSource describes the secret referenced in refName, in error and event messages.
+func secretSource(refName string, secretNsn types.NamespacedName) string {
+	return fmt.Sprintf("%s secret %s/%s", refName, secretNsn.Namespace, secretNsn.Name)
+}
+
+// ParseSecretConfig retrieves the secret and parses the content of its key into ucfg.Config. Unlike
+// ParseConfigMapOrSecretRefToConfig, it neither manages watches nor emits events. refName is used in error messages
+// (e.g. "configRef"). The returned error wraps ErrMissingConfigKey when the secret does not have the key, and
+// ErrInvalidConfig when its content cannot be parsed.
+func ParseSecretConfig(
+	ctx context.Context,
+	c k8s.Client,
+	secretNsn types.NamespacedName,
+	key string,
+	refName string,
+	configOptions []ucfg.Option,
+) (*ucfg.Config, error) {
+	var secret corev1.Secret
+	if err := c.Get(ctx, secretNsn, &secret); err != nil {
+		return nil, err
+	}
+	source := secretSource(refName, secretNsn)
+	d, exists := secret.Data[key]
+	if !exists {
+		return nil, fmt.Errorf("unable to retrieve %s: %w %s", source, ErrMissingConfigKey, key)
+	}
+	parsed, err := uyaml.NewConfig(d, configOptions...)
 	if err != nil {
-		msg := fmt.Sprintf("unable to parse %s in %s", key, source)
-		k8s.EmitEvent(driver.Recorder(), resource, corev1.EventTypeWarning, events.EventReasonUnexpected, parseEventAction, msg)
-		return nil, errors.Wrap(err, msg)
+		return nil, fmt.Errorf("%w %s in %s: %w", ErrInvalidConfig, key, source, err)
 	}
 	return parsed, nil
 }

@@ -865,6 +865,10 @@ func (ema *EsMonitoringAssociation) AssociationID() string {
 
 // HasMonitoring methods
 
+func (es *Elasticsearch) GetMonitoring() commonv1.Monitoring {
+	return es.Spec.Monitoring
+}
+
 func (es *Elasticsearch) GetMonitoringMetricsRefs() []commonv1.ObjectSelector {
 	return es.Spec.Monitoring.Metrics.ElasticsearchRefs
 }

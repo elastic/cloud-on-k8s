@@ -145,6 +145,55 @@ func Test_checkSingleConfigSource(t *testing.T) {
 	}
 }
 
+func Test_checkMonitoringConfigs(t *testing.T) {
+	monitoringRefs := []commonv1.ObjectSelector{{Name: "monitoring"}}
+	tests := []struct {
+		name     string
+		logstash lsv1alpha1.Logstash
+		want     []string
+	}{
+		{
+			name: "no monitoring config",
+		},
+		{
+			name: "valid config",
+			logstash: lsv1alpha1.Logstash{Spec: lsv1alpha1.LogstashSpec{Monitoring: commonv1.Monitoring{
+				Metrics: commonv1.MetricsMonitoring{ElasticsearchRefs: monitoringRefs, Config: &commonv1.Config{Data: map[string]any{"logging.level": "debug"}}},
+			}}},
+		},
+		{
+			name: "config without elasticsearchRefs: the Beat would not be deployed",
+			logstash: lsv1alpha1.Logstash{Spec: lsv1alpha1.LogstashSpec{Monitoring: commonv1.Monitoring{
+				Metrics: commonv1.MetricsMonitoring{Config: &commonv1.Config{Data: map[string]any{"logging.level": "debug"}}},
+			}}},
+			want: []string{"spec.monitoring.metrics.config"},
+		},
+		{
+			name: "config and configRef",
+			logstash: lsv1alpha1.Logstash{Spec: lsv1alpha1.LogstashSpec{Monitoring: commonv1.Monitoring{
+				Logs: commonv1.LogsMonitoring{ElasticsearchRefs: monitoringRefs, Config: &commonv1.Config{}, ConfigRef: &commonv1.ConfigSource{SecretName: "s"}},
+			}}},
+			want: []string{"spec.monitoring.logs.config", "spec.monitoring.logs.configRef"},
+		},
+		{
+			name: "output other than elasticsearch",
+			logstash: lsv1alpha1.Logstash{Spec: lsv1alpha1.LogstashSpec{Monitoring: commonv1.Monitoring{
+				Metrics: commonv1.MetricsMonitoring{ElasticsearchRefs: monitoringRefs, Config: &commonv1.Config{Data: map[string]any{"output.kafka.hosts": []any{"kafka:9092"}}}},
+			}}},
+			want: []string{"spec.monitoring.metrics.config.output.kafka"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, err := range checkMonitoringConfigs(&tc.logstash) {
+				got = append(got, err.Field)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func Test_checkSinglePipelineSource(t *testing.T) {
 	tests := []struct {
 		name     string

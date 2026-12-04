@@ -20,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	beatv1beta1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/beat/v1beta1"
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
@@ -148,8 +149,8 @@ func Test_buildPodTemplate(t *testing.T) {
 					"common.k8s.elastic.co/type":  "beat",
 				},
 				annotations: map[string]string{
-					// SHA224 should be the same as the initial one.
-					"beat.k8s.elastic.co/config-hash": "3214735720",
+					// the hash also covers the configuration of the monitoring sidecars.
+					"beat.k8s.elastic.co/config-hash": "4286727637",
 				},
 			},
 		},
@@ -644,6 +645,123 @@ func Test_runningAsRoot(t *testing.T) {
 			if got := runningAsRoot(tt.beat); got != tt.want {
 				t.Errorf("runningAsRoot() = %v, want %v", got, tt.want)
 			}
+		})
+	}
+}
+
+func Test_buildPodTemplate_monitoringConfigHash(t *testing.T) {
+	logsMonitoring := func(config *commonv1.Config, configRef *commonv1.ConfigSource) commonv1.Monitoring {
+		return commonv1.Monitoring{Logs: commonv1.LogsMonitoring{
+			ElasticsearchRefs: []commonv1.ObjectSelector{{Name: "monitoring"}},
+			Config:            config,
+			ConfigRef:         configRef,
+		}}
+	}
+	metricsMonitoring := func(config *commonv1.Config, configRef *commonv1.ConfigSource) commonv1.Monitoring {
+		return commonv1.Monitoring{Metrics: commonv1.MetricsMonitoring{
+			ElasticsearchRefs: []commonv1.ObjectSelector{{Name: "monitoring"}},
+			Config:            config,
+			ConfigRef:         configRef,
+		}}
+	}
+	secretRef := &commonv1.ConfigSource{SecretName: "user-config"}
+	userSecret := func(key, content string) *corev1.Secret {
+		return &corev1.Secret{
+			Name: "user-config", Namespace: "ns",
+			Data: map[string][]byte{key: []byte(content)},
+		}
+	}
+	hashOf := func(monitoringSpec commonv1.Monitoring, secrets ...*corev1.Secret) string {
+		beat := beatv1beta1.Beat{
+			Name: "beat-name", Namespace: "ns",
+			Spec: beatv1beta1.BeatSpec{
+				Version:    "9.4.0",
+				Type:       "filebeat",
+				Monitoring: monitoringSpec,
+				DaemonSet:  &beatv1beta1.DaemonSetSpec{},
+			},
+		}
+		for _, association := range append(monitoring.GetLogsAssociation(&beat), monitoring.GetMetricsAssociation(&beat)...) {
+			association.SetAssociationConf(&commonv1.AssociationConf{URL: "https://monitoring-es-http.ns.svc:9200", Version: "9.4.0"})
+		}
+		objs := make([]client.Object, 0, len(secrets))
+		for _, secret := range secrets {
+			objs = append(objs, secret)
+		}
+		params := DriverParams{Context: context.Background(), Watches: watches.NewDynamicWatches("testCtr"), Client: k8s.NewFakeClient(objs...), Beat: beat}
+		meta := metadata.Propagate(&params.Beat, metadata.Metadata{Labels: params.Beat.GetIdentityLabels()})
+		podTemplate, err := buildPodTemplate(params, "beats/filebeat", newHash("test"), meta)
+		require.NoError(t, err)
+		return podTemplate.Annotations[ConfigHashAnnotationName]
+	}
+
+	inline := func(level string) *commonv1.Config {
+		return &commonv1.Config{Data: map[string]any{"logging.level": level}}
+	}
+	tests := []struct {
+		name     string
+		a, b     commonv1.Monitoring
+		aSecrets []*corev1.Secret
+		bSecrets []*corev1.Secret
+		wantSame bool
+	}{
+		{
+			name:     "same inline config",
+			a:        logsMonitoring(inline("debug"), nil),
+			b:        logsMonitoring(inline("debug"), nil),
+			wantSame: true,
+		},
+		{
+			name: "inline config changed",
+			a:    logsMonitoring(inline("debug"), nil),
+			b:    logsMonitoring(inline("info"), nil),
+		},
+		{
+			name: "inline config added",
+			a:    logsMonitoring(nil, nil),
+			b:    logsMonitoring(inline("debug"), nil),
+		},
+		{
+			name:     "same configRef content",
+			a:        logsMonitoring(nil, secretRef),
+			aSecrets: []*corev1.Secret{userSecret(commonv1.FilebeatConfigFileName, "logging.level: debug\n")},
+			b:        logsMonitoring(nil, secretRef),
+			bSecrets: []*corev1.Secret{userSecret(commonv1.FilebeatConfigFileName, "logging.level: debug\n")},
+			wantSame: true,
+		},
+		{
+			name:     "configRef content changed",
+			a:        logsMonitoring(nil, secretRef),
+			aSecrets: []*corev1.Secret{userSecret(commonv1.FilebeatConfigFileName, "logging.level: debug\n")},
+			b:        logsMonitoring(nil, secretRef),
+			bSecrets: []*corev1.Secret{userSecret(commonv1.FilebeatConfigFileName, "logging.level: info\n")},
+		},
+		{
+			name: "metrics inline config changed",
+			a:    metricsMonitoring(inline("debug"), nil),
+			b:    metricsMonitoring(inline("info"), nil),
+		},
+		{
+			name:     "metrics configRef content unchanged",
+			a:        metricsMonitoring(nil, secretRef),
+			aSecrets: []*corev1.Secret{userSecret(commonv1.MetricbeatConfigFileName, "logging.level: debug\n")},
+			b:        metricsMonitoring(nil, secretRef),
+			bSecrets: []*corev1.Secret{userSecret(commonv1.MetricbeatConfigFileName, "logging.level: debug\n")},
+			wantSame: true,
+		},
+		{
+			name:     "metrics configRef content changed",
+			a:        metricsMonitoring(nil, secretRef),
+			aSecrets: []*corev1.Secret{userSecret(commonv1.MetricbeatConfigFileName, "logging.level: debug\n")},
+			b:        metricsMonitoring(nil, secretRef),
+			bSecrets: []*corev1.Secret{userSecret(commonv1.MetricbeatConfigFileName, "logging.level: info\n")},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotA, gotB := hashOf(tt.a, tt.aSecrets...), hashOf(tt.b, tt.bSecrets...)
+			require.NotEmpty(t, gotA)
+			require.Equal(t, tt.wantSame, gotA == gotB)
 		})
 	}
 }

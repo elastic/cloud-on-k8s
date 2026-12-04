@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
+	stackmonvalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 )
 
 func Test_checkBeatType(t *testing.T) {
@@ -360,6 +361,27 @@ func Test_checkMonitoring(t *testing.T) {
 				},
 			},
 			want: nil,
+		},
+		{
+			name: "monitoring config with an output other than elasticsearch is invalid",
+			beat: &Beat{
+				Name:      "testbeat",
+				Namespace: "test",
+				Spec: BeatSpec{
+					Type:      "filebeat",
+					Version:   "8.2.3",
+					DaemonSet: &DaemonSetSpec{},
+					Monitoring: commonv1.Monitoring{
+						Logs: commonv1.LogsMonitoring{
+							ElasticsearchRefs: []commonv1.ObjectSelector{{Name: "es", Namespace: "test"}},
+							Config:            &commonv1.Config{Data: map[string]any{"output.logstash.hosts": []any{"ls:5044"}}},
+						},
+					},
+				},
+			},
+			want: field.ErrorList{
+				field.Forbidden(field.NewPath("spec", "monitoring", "logs", "config", "output", "logstash"), stackmonvalidations.InvalidOutputMsg),
+			},
 		},
 	}
 	for _, tt := range tests {

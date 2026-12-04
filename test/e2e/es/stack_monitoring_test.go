@@ -13,9 +13,11 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
@@ -58,6 +60,82 @@ func TestESStackMonitoring(t *testing.T) {
 	}
 
 	test.Sequence(nil, steps, metrics, logs, monitored).RunSequential(t)
+}
+
+// TestESStackMonitoringUserConfig tests that the user-provided Beats configurations of an Elasticsearch cluster
+// monitoring are applied:
+//   - the Filebeat `config` delivers the logs to a custom index, which still matches the index patterns the monitoring
+//     user is granted access to.
+//   - the Metricbeat `configRef` Secret tags the Stack Monitoring documents.
+func TestESStackMonitoringUserConfig(t *testing.T) {
+	// only execute this test on supported version
+	err := validations.IsSupportedVersion(test.Ctx().ElasticStackVersion, validations.MinStackVersion)
+	if err != nil {
+		t.SkipNow()
+	}
+
+	const (
+		customIndexPrefix = "filebeat-custom"
+		metricsTag        = "eck-e2e-user-config"
+		// the Stack Monitoring documents of Elasticsearch collected by Metricbeat with `xpack.enabled: true`
+		esMonitoringIndexPattern = ".monitoring-es-*-mb"
+	)
+
+	monitoring := elasticsearch.NewBuilder("test-es-mon-user-cfg-m").
+		WithESMasterDataNodes(2, elasticsearch.DefaultResources)
+	monitored := elasticsearch.NewBuilder("test-es-mon-user-cfg").
+		WithESMasterDataNodes(1, elasticsearch.DefaultResources).
+		WithMonitoring(monitoring.Ref(), monitoring.Ref())
+	monitored.Elasticsearch.Spec.Monitoring.Logs.Config = &commonv1.Config{Data: map[string]any{
+		"output.elasticsearch.index": customIndexPrefix + "-%{[agent.version]}",
+		// required by Filebeat when the index name is customized
+		"setup.ilm.enabled":      false,
+		"setup.template.name":    customIndexPrefix,
+		"setup.template.pattern": customIndexPrefix + "-*",
+	}}
+
+	// the Stack Monitoring documents ignore the output index, so the Metricbeat configuration is checked with a tag
+	metricbeatConfig := corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      monitored.Elasticsearch.Name + "-metricbeat-config",
+			Namespace: monitored.Elasticsearch.Namespace,
+		},
+		Data: map[string][]byte{
+			commonv1.MetricbeatConfigFileName: []byte("tags: [" + metricsTag + "]\n"),
+		},
+	}
+	monitored.Elasticsearch.Spec.Monitoring.Metrics.ConfigRef = &commonv1.ConfigSource{SecretName: metricbeatConfig.Name}
+
+	before := func(k *test.K8sClient) test.StepList {
+		return test.StepList{
+			{
+				Name: "Create the Metricbeat configuration secret",
+				Test: test.Eventually(func() error {
+					return k.CreateOrUpdateSecrets(metricbeatConfig)
+				}),
+			},
+		}
+	}
+
+	steps := func(k *test.K8sClient) test.StepList {
+		monitoringRef := k8s.ExtractNamespacedName(&monitoring.Elasticsearch)
+		return append(
+			checks.MonitoredSteps(&monitored, k),
+			checks.IndexContainsDocumentsStep(monitoringRef, customIndexPrefix+"-*", k),
+			checks.LatestDocumentHasTagStep(monitoringRef, esMonitoringIndexPattern, metricsTag, k),
+		)
+	}
+
+	k := test.NewK8sClientOrFatal()
+	test.Sequence(before, steps, monitoring, monitored).
+		WithStep(test.Step{
+			Name: "Delete the Metricbeat configuration secret",
+			Test: func(t *testing.T) {
+				t.Helper()
+				require.NoError(t, k8sclient.IgnoreNotFound(k.Client.Delete(t.Context(), &metricbeatConfig)))
+			},
+		}).
+		RunSequential(t)
 }
 
 // TestExternalESStackMonitoring tests the Stack Monitoring feature with an association to a simulated external Elasticsearch using a secret ref.
