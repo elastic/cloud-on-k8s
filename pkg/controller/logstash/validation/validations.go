@@ -7,6 +7,7 @@ package validation
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -161,6 +162,23 @@ func checkPVCchanges(ctx context.Context, current *lsv1alpha1.Logstash, proposed
 		errs = append(errs, field.Invalid(field.NewPath("spec").Child("volumeClaimTemplates"), proposed.Spec.VolumeClaimTemplates, pvcImmutableMsg))
 	}
 
+	// CompareStorageRequests ignores zero sizes, so reject a claim that drops a non-zero request to zero or none.
+	for _, claim := range proposedClaims {
+		if !claim.Spec.Resources.Requests.Storage().IsZero() {
+			continue
+		}
+		for _, cur := range currentClaims {
+			if cur.Name == claim.Name && !cur.Spec.Resources.Requests.Storage().IsZero() {
+				errs = append(errs, field.Invalid(
+					field.NewPath("spec").Child("volumeClaimTemplates"),
+					proposed.Spec.VolumeClaimTemplates,
+					fmt.Sprintf("storage request of claim %s must be greater than zero", claim.Name),
+				))
+				return errs
+			}
+		}
+	}
+
 	if err := volumevalidations.ValidateClaimsStorageUpdate(ctx, k8sClient, currentClaims, proposedClaims, validateStorageClass); err != nil {
 		errs = append(errs, field.Invalid(
 			field.NewPath("spec").Child("volumeClaimTemplates"),
@@ -172,14 +190,19 @@ func checkPVCchanges(ctx context.Context, current *lsv1alpha1.Logstash, proposed
 	return errs
 }
 
-// claimsWithoutStorageReq returns a copy of the given claims, with all storage requests set to the empty quantity.
+// claimsWithoutStorageReq returns a copy of the given claims sorted by name, with all storage requests set to the empty quantity.
+// Sorting makes the comparison independent of claim order.
 func claimsWithoutStorageReq(claims []corev1.PersistentVolumeClaim) []corev1.PersistentVolumeClaim {
 	result := make([]corev1.PersistentVolumeClaim, 0, len(claims))
 	for _, claim := range claims {
 		patchedClaim := *claim.DeepCopy()
+		if patchedClaim.Spec.Resources.Requests == nil {
+			patchedClaim.Spec.Resources.Requests = corev1.ResourceList{}
+		}
 		patchedClaim.Spec.Resources.Requests[corev1.ResourceStorage] = resource.Quantity{}
 		result = append(result, patchedClaim)
 	}
+	sort.SliceStable(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result
 }
 

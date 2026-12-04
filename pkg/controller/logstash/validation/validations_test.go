@@ -579,12 +579,22 @@ func Test_checkPVCchanges(t *testing.T) {
 		{name: "named storage class growth, class without expansion", scs: namedSC(nil), current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, noExpand}},
 		{name: "named storage class growth, class not found", current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, "cannot retrieve storage class"}},
 		{name: "named storage class growth, lookup fails", scs: namedSC(&expandable), getErr: true, current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, "get failed"}},
-		// Pinned, not endorsed: CompareStorageRequests cannot compare when a request is zero or unset, so it
-		// reports neither increase nor decrease. The same already holds for explicit-to-explicit updates.
-		{name: "implicit to explicit claim with zero storage", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("0", nil))},
+		// A zero or unset request is rejected when it replaces a non-zero one, because CompareStorageRequests skips zero sizes.
+		{name: "implicit to explicit claim with zero storage", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("0", nil)), wantErrs: []string{"must be greater than zero"}},
 		{
 			name: "implicit to explicit claim with empty requests", scs: sc(&expandable), current: withClaims(),
 			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = corev1.ResourceList{} })),
+			wantErrs: []string{"must be greater than zero"},
+		},
+		{
+			name: "implicit to explicit claim with nil requests", scs: sc(&expandable), current: withClaims(),
+			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
+			wantErrs: []string{"must be greater than zero"},
+		},
+		{
+			name: "implicit to explicit default claim listed before another claim", scs: sc(&expandable),
+			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
+			proposed: withClaims(claim("1.5Gi", nil), claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
 		},
 		{name: "explicit claim with smaller size", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
 		{name: "proposed pod template adds logstash-data volume", scs: sc(&expandable), current: withClaims(), proposed: withDataVolume(), wantErrs: []string{immutable}},
