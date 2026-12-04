@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 
@@ -502,7 +503,6 @@ func Test_checkPauseOrchestrationAnnotation(t *testing.T) {
 }
 
 func Test_checkPVCchanges(t *testing.T) {
-	expandable := true
 	sc := func(allowExpansion *bool) []client.Object {
 		return []client.Object{&storagev1.StorageClass{
 			Name:                 "default-sc",
@@ -510,6 +510,7 @@ func Test_checkPVCchanges(t *testing.T) {
 			AllowVolumeExpansion: allowExpansion,
 		}}
 	}
+	expandable := new(true)
 	claim := func(size string, mutate func(*corev1.PersistentVolumeClaim)) corev1.PersistentVolumeClaim {
 		c := corev1.PersistentVolumeClaim{
 			Name: "logstash-data",
@@ -537,6 +538,12 @@ func Test_checkPVCchanges(t *testing.T) {
 		return ls
 	}
 
+	withDataVolumeAndClaims := func(claims ...corev1.PersistentVolumeClaim) *lsv1alpha1.Logstash {
+		ls := withDataVolume()
+		ls.Spec.VolumeClaimTemplates = claims
+		return ls
+	}
+	pq := func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" }
 	noDataVolume := withClaims
 	named := func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = new("other") }
 	namedSC := func(allowExpansion *bool) []client.Object {
@@ -562,90 +569,113 @@ func Test_checkPVCchanges(t *testing.T) {
 		// wantErrs holds one expected detail substring per returned error
 		wantErrs []string
 	}{
-		{name: "no claims on both sides", scs: sc(&expandable), current: withClaims(), proposed: withClaims()},
-		{name: "explicit claim equal to default", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("1.5Gi", nil))},
+		{name: "no claims on both sides", scs: sc(expandable), current: withClaims(), proposed: withClaims()},
+		{name: "explicit claim equal to default", scs: sc(expandable), current: withClaims(), proposed: withClaims(claim("1.5Gi", nil))},
 		{name: "explicit claim equal to default does not query storage classes", current: withClaims(), proposed: withClaims(claim("1.5Gi", nil))},
-		{name: "explicit claim with larger size", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("3Gi", nil))},
+		{name: "explicit claim with larger size", scs: sc(expandable), current: withClaims(), proposed: withClaims(claim("3Gi", nil))},
 		{name: "larger size, storage class without expansion", scs: sc(nil), current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErrs: []string{noExpand}},
 		{name: "larger size, storage class validation disabled", skipSCValidation: true, current: withClaims(), proposed: withClaims(claim("3Gi", nil))},
 		{name: "larger size, no default storage class", current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErrs: []string{noDefault}},
-		{name: "larger size, storage class lookup fails", scs: sc(&expandable), listErr: true, current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErrs: []string{listFailed}},
+		{name: "larger size, storage class lookup fails", scs: sc(expandable), listErr: true, current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErrs: []string{listFailed}},
 		{
-			name: "explicit claim with storage class name", scs: sc(&expandable), current: withClaims(),
-			proposed: withClaims(claim("1.5Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = new("other") })),
+			name: "explicit claim with storage class name", scs: sc(expandable), current: withClaims(),
+			proposed: withClaims(claim("1.5Gi", named)),
 			wantErrs: []string{immutable},
 		},
-		{name: "named storage class growth, class allows expansion", scs: namedSC(&expandable), current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable}},
+		{name: "named storage class growth, class allows expansion", scs: namedSC(expandable), current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable}},
 		{name: "named storage class growth, class without expansion", scs: namedSC(nil), current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, noExpand}},
 		{name: "named storage class growth, class not found", current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, "cannot retrieve storage class"}},
-		{name: "named storage class growth, lookup fails", scs: namedSC(&expandable), getErr: true, current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, "get failed"}},
+		{name: "named storage class growth, lookup fails", scs: namedSC(expandable), getErr: true, current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable, "get failed"}},
 		// A zero or unset request is rejected when it replaces a non-zero one, because CompareStorageRequests skips zero sizes.
-		{name: "implicit to explicit claim with zero storage", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("0", nil)), wantErrs: []string{"must be greater than zero"}},
+		{name: "implicit to explicit claim with zero storage", scs: sc(expandable), current: withClaims(), proposed: withClaims(claim("0", nil)), wantErrs: []string{"must be greater than zero"}},
 		{
-			name: "implicit to explicit claim with empty requests", scs: sc(&expandable), current: withClaims(),
+			name: "implicit to explicit claim with empty requests", scs: sc(expandable), current: withClaims(),
 			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = corev1.ResourceList{} })),
 			wantErrs: []string{"must be greater than zero"},
 		},
 		{
-			name: "implicit to explicit claim with nil requests", scs: sc(&expandable), current: withClaims(),
+			name: "implicit to explicit claim with nil requests", scs: sc(expandable), current: withClaims(),
 			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
 			wantErrs: []string{"must be greater than zero"},
 		},
 		{
 			// Claim order is not normalized: volumeClaimTemplates are immutable and order-sensitive in the StatefulSet.
-			name: "implicit to explicit default claim listed before another claim", scs: sc(&expandable),
+			name: "implicit to explicit default claim listed before another claim", scs: sc(expandable),
 			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
 			proposed: withClaims(claim("1.5Gi", nil), claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
 			wantErrs: []string{immutable},
 		},
-		{name: "explicit to explicit zero storage", scs: sc(&expandable), current: withClaims(claim("2Gi", nil)), proposed: withClaims(claim("0", nil)), wantErrs: []string{"must be greater than zero"}},
+		{name: "explicit to explicit zero storage", scs: sc(expandable), current: withClaims(claim("2Gi", nil)), proposed: withClaims(claim("0", nil)), wantErrs: []string{"must be greater than zero"}},
 		{
-			name: "explicit to explicit empty requests", scs: sc(&expandable), current: withClaims(claim("2Gi", nil)),
+			name: "explicit to explicit empty requests", scs: sc(expandable), current: withClaims(claim("2Gi", nil)),
 			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = corev1.ResourceList{} })),
 			wantErrs: []string{"must be greater than zero"},
 		},
 		{
-			name: "explicit to explicit nil requests", scs: sc(&expandable), current: withClaims(claim("2Gi", nil)),
+			name: "explicit to explicit nil requests", scs: sc(expandable), current: withClaims(claim("2Gi", nil)),
 			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
 			wantErrs: []string{"must be greater than zero"},
 		},
 		{
-			name: "explicit to explicit zero storage on non-default claim", scs: sc(&expandable),
+			name: "explicit to explicit zero storage on non-default claim", scs: sc(expandable),
 			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
 			proposed: withClaims(claim("0", func(c *corev1.PersistentVolumeClaim) { c.Name = "pq" })),
 			wantErrs: []string{"must be greater than zero"},
 		},
 		{
-			name: "current claim with nil requests, unchanged", scs: sc(&expandable),
+			name: "current claim with nil requests, unchanged", scs: sc(expandable),
 			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
 			proposed: withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
 		},
 		{
-			name: "current claim with nil requests, repaired to positive", scs: sc(&expandable),
+			name: "current claim with nil requests, repaired to positive", scs: sc(expandable),
 			current:  withClaims(claim("1Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.Resources.Requests = nil })),
 			proposed: withClaims(claim("2Gi", nil)),
 		},
-		{name: "explicit claim with smaller size", scs: sc(&expandable), current: withClaims(), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
-		{name: "proposed pod template adds logstash-data volume", scs: sc(&expandable), current: withClaims(), proposed: withDataVolume(), wantErrs: []string{immutable}},
-		{name: "explicit claims increase", scs: sc(&expandable), current: withClaims(claim("1Gi", nil)), proposed: withClaims(claim("2Gi", nil))},
-		{name: "explicit claims decrease", scs: sc(&expandable), current: withClaims(claim("2Gi", nil)), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
+		{name: "implicit to explicit default claim after another claim, same size", scs: sc(expandable), current: withClaims(claim("1Gi", pq)), proposed: withClaims(claim("1Gi", pq), claim("1.5Gi", nil))},
+		{name: "implicit to explicit default claim after another claim, larger size", scs: sc(expandable), current: withClaims(claim("1Gi", pq)), proposed: withClaims(claim("1Gi", pq), claim("3Gi", nil))},
+		{name: "logstash-data pod volume on both sides, unchanged", scs: sc(expandable), current: withDataVolume(), proposed: withDataVolume()},
+		{name: "logstash-data pod volume on both sides, explicit claim added", scs: sc(expandable), current: withDataVolume(), proposed: withDataVolumeAndClaims(claim("1.5Gi", nil)), wantErrs: []string{immutable, "can only have their storage requests increased"}},
+		{
+			name: "implicit to explicit claim with mismatched access modes", scs: sc(expandable), current: withClaims(),
+			proposed: withClaims(claim("1.5Gi", func(c *corev1.PersistentVolumeClaim) {
+				c.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+			})),
+			wantErrs: []string{immutable},
+		},
+		{
+			name: "implicit to explicit claim with omitted access modes", scs: sc(expandable), current: withClaims(),
+			proposed: withClaims(claim("1.5Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.AccessModes = nil })),
+			wantErrs: []string{immutable},
+		},
+		{name: "multi-claim, one dropped to zero and another decreased", scs: sc(expandable), current: withClaims(claim("2Gi", pq), claim("2Gi", nil)), proposed: withClaims(claim("0", pq), claim("1Gi", nil)), wantErrs: []string{"must be greater than zero", decrease}},
+		{name: "multi-claim, both dropped to zero", scs: sc(expandable), current: withClaims(claim("1Gi", pq), claim("1Gi", nil)), proposed: withClaims(claim("0", pq), claim("0", nil)), wantErrs: []string{"must be greater than zero", "must be greater than zero"}},
+		{name: "explicit claim with smaller size", scs: sc(expandable), current: withClaims(), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
+		{name: "proposed pod template adds logstash-data volume", scs: sc(expandable), current: withClaims(), proposed: withDataVolume(), wantErrs: []string{immutable}},
+		{name: "explicit claims increase", scs: sc(expandable), current: withClaims(claim("1Gi", nil)), proposed: withClaims(claim("2Gi", nil))},
+		{name: "explicit claims decrease", scs: sc(expandable), current: withClaims(claim("2Gi", nil)), proposed: withClaims(claim("1Gi", nil)), wantErrs: []string{decrease}},
 		// reverse transitions: the proposed object drops its explicit claim or pod volume
-		{name: "remove explicit claim equal to default", scs: sc(&expandable), current: withClaims(claim("1.5Gi", nil)), proposed: noDataVolume()},
-		{name: "remove explicit claim below default", scs: sc(&expandable), current: withClaims(claim("1Gi", nil)), proposed: noDataVolume()},
+		{name: "remove explicit claim equal to default", scs: sc(expandable), current: withClaims(claim("1.5Gi", nil)), proposed: noDataVolume()},
+		{name: "remove explicit claim below default", scs: sc(expandable), current: withClaims(claim("1Gi", nil)), proposed: noDataVolume()},
 		{name: "remove explicit claim below default, storage class without expansion", scs: sc(nil), current: withClaims(claim("1Gi", nil)), proposed: noDataVolume(), wantErrs: []string{noExpand}},
-		{name: "remove explicit claim above default", scs: sc(&expandable), current: withClaims(claim("3Gi", nil)), proposed: noDataVolume(), wantErrs: []string{decrease}},
-		{name: "remove logstash-data pod volume", scs: sc(&expandable), current: withDataVolume(), proposed: noDataVolume(), wantErrs: []string{immutable, "volume claim templates can only have their storage requests increased"}},
+		{name: "remove explicit claim above default", scs: sc(expandable), current: withClaims(claim("3Gi", nil)), proposed: noDataVolume(), wantErrs: []string{decrease}},
+		{name: "remove logstash-data pod volume", scs: sc(expandable), current: withDataVolume(), proposed: noDataVolume(), wantErrs: []string{immutable, "volume claim templates can only have their storage requests increased"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var c = k8s.NewFakeClient(tt.scs...)
+			funcs := interceptor.Funcs{}
 			if tt.listErr {
-				c = failingListClient{Client: c}
+				funcs.List = func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+					return errors.New("list failed")
+				}
 			}
 			if tt.getErr {
-				c = failingGetClient{Client: c}
+				funcs.Get = func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+					return errors.New("get failed")
+				}
 			}
-			errs := checkPVCchanges(context.Background(), tt.current, tt.proposed, c, !tt.skipSCValidation)
+			c := k8s.NewFakeClientBuilder(tt.scs...).WithInterceptorFuncs(funcs).Build()
+			errs := checkPVCchanges(t.Context(), tt.current, tt.proposed, c, !tt.skipSCValidation)
 			require.Len(t, errs, len(tt.wantErrs))
 			for i, e := range errs {
 				assert.Equal(t, "spec.volumeClaimTemplates", e.Field)
@@ -655,22 +685,4 @@ func Test_checkPVCchanges(t *testing.T) {
 			}
 		})
 	}
-}
-
-// failingListClient fails every List call, e.g. the storage class lookup.
-type failingListClient struct {
-	k8s.Client
-}
-
-func (failingListClient) List(context.Context, client.ObjectList, ...client.ListOption) error {
-	return errors.New("list failed")
-}
-
-// failingGetClient fails every Get call, e.g. the named storage class lookup.
-type failingGetClient struct {
-	k8s.Client
-}
-
-func (failingGetClient) Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error {
-	return errors.New("get failed")
 }

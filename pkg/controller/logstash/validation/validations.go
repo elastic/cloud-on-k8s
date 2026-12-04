@@ -7,6 +7,7 @@ package validation
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -22,7 +23,11 @@ import (
 )
 
 const (
-	pvcImmutableMsg = "Volume claim templates can only have storage requests modified"
+	pvcImmutableMsg = "Volume claim templates can only have storage requests modified. " +
+		"If spec.volumeClaimTemplates has no logstash-data claim and spec.podTemplate.spec.volumes has no logstash-data volume, " +
+		"an implicit logstash-data claim is used (accessModes ReadWriteOnce, storageClassName omitted). " +
+		"An explicit logstash-data claim must match it, except for the storage request. " +
+		"Adding a logstash-data volume to spec.podTemplate.spec.volumes removes the implicit claim."
 )
 
 type validation func(*lsv1alpha1.Logstash) field.ErrorList
@@ -166,15 +171,14 @@ func checkPVCchanges(ctx context.Context, current *lsv1alpha1.Logstash, proposed
 		if !claim.Spec.Resources.Requests.Storage().IsZero() {
 			continue
 		}
-		for _, cur := range currentClaims {
-			if cur.Name == claim.Name && !cur.Spec.Resources.Requests.Storage().IsZero() {
-				errs = append(errs, field.Invalid(
-					field.NewPath("spec").Child("volumeClaimTemplates"),
-					proposed.Spec.VolumeClaimTemplates,
-					fmt.Sprintf("storage request of claim %s must be greater than zero", claim.Name),
-				))
-				return errs
-			}
+		if slices.ContainsFunc(currentClaims, func(cur corev1.PersistentVolumeClaim) bool {
+			return cur.Name == claim.Name && !cur.Spec.Resources.Requests.Storage().IsZero()
+		}) {
+			errs = append(errs, field.Invalid(
+				field.NewPath("spec").Child("volumeClaimTemplates"),
+				proposed.Spec.VolumeClaimTemplates,
+				fmt.Sprintf("storage request of claim %s must be greater than zero", claim.Name),
+			))
 		}
 	}
 
