@@ -14,9 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
@@ -507,16 +505,14 @@ func Test_checkPVCchanges(t *testing.T) {
 	expandable := true
 	sc := func(allowExpansion *bool) []client.Object {
 		return []client.Object{&storagev1.StorageClass{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:        "default-sc",
-				Annotations: map[string]string{"storageclass.kubernetes.io/is-default-class": "true"},
-			},
+			Name:                 "default-sc",
+			Annotations:          map[string]string{"storageclass.kubernetes.io/is-default-class": "true"},
 			AllowVolumeExpansion: allowExpansion,
 		}}
 	}
 	claim := func(size string, mutate func(*corev1.PersistentVolumeClaim)) corev1.PersistentVolumeClaim {
 		c := corev1.PersistentVolumeClaim{
-			ObjectMeta: metav1.ObjectMeta{Name: "logstash-data"},
+			Name: "logstash-data",
 			Spec: corev1.PersistentVolumeClaimSpec{
 				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
 				Resources: corev1.VolumeResourceRequirements{
@@ -535,16 +531,16 @@ func Test_checkPVCchanges(t *testing.T) {
 	withDataVolume := func() *lsv1alpha1.Logstash {
 		ls := &lsv1alpha1.Logstash{}
 		ls.Spec.PodTemplate.Spec.Volumes = []corev1.Volume{{
-			Name:         "logstash-data",
-			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+			Name:     "logstash-data",
+			EmptyDir: &corev1.EmptyDirVolumeSource{},
 		}}
 		return ls
 	}
 
 	noDataVolume := withClaims
-	named := func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = ptr.To("other") }
+	named := func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = new("other") }
 	namedSC := func(allowExpansion *bool) []client.Object {
-		return []client.Object{&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "other"}, AllowVolumeExpansion: allowExpansion}}
+		return []client.Object{&storagev1.StorageClass{Name: "other", AllowVolumeExpansion: allowExpansion}}
 	}
 	const (
 		immutable  = pvcImmutableMsg
@@ -576,7 +572,7 @@ func Test_checkPVCchanges(t *testing.T) {
 		{name: "larger size, storage class lookup fails", scs: sc(&expandable), listErr: true, current: withClaims(), proposed: withClaims(claim("3Gi", nil)), wantErrs: []string{listFailed}},
 		{
 			name: "explicit claim with storage class name", scs: sc(&expandable), current: withClaims(),
-			proposed: withClaims(claim("1.5Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = ptr.To("other") })),
+			proposed: withClaims(claim("1.5Gi", func(c *corev1.PersistentVolumeClaim) { c.Spec.StorageClassName = new("other") })),
 			wantErrs: []string{immutable},
 		},
 		{name: "named storage class growth, class allows expansion", scs: namedSC(&expandable), current: withClaims(), proposed: withClaims(claim("3Gi", named)), wantErrs: []string{immutable}},
@@ -603,7 +599,7 @@ func Test_checkPVCchanges(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var c k8s.Client = k8s.NewFakeClient(tt.scs...)
+			var c = k8s.NewFakeClient(tt.scs...)
 			if tt.listErr {
 				c = failingListClient{Client: c}
 			}
