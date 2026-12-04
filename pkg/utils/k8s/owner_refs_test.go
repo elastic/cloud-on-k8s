@@ -19,7 +19,7 @@ func TestOverrideControllerReference(t *testing.T) {
 			APIVersion: "v1",
 			Kind:       "some",
 			Name:       name,
-			UID:        "uid",
+			UID:        types.UID(name + "-uid"),
 			Controller: &controller,
 		}
 	}
@@ -88,6 +88,41 @@ func TestOverrideControllerReference(t *testing.T) {
 				require.Equal(t, object.GetOwnerReferences(), []metav1.OwnerReference{
 					ownerRefFixture("other", false),
 					ownerRefFixture("obj2", true)})
+			},
+		},
+		{
+			name: "promote an existing non-controller reference to the same owner",
+			args: args{
+				obj: &corev1.Secret{
+					OwnerReferences: []metav1.OwnerReference{
+						ownerRefFixture("other", false),
+						ownerRefFixture("obj1", false),
+					},
+				},
+				newOwner: ownerRefFixture("obj1", true),
+			},
+			assertion: func(object metav1.Object) {
+				require.Equal(t, object.GetOwnerReferences(), []metav1.OwnerReference{
+					ownerRefFixture("other", false),
+					ownerRefFixture("obj1", true)})
+			},
+		},
+		{
+			name: "replace existing controller without duplicating a non-controller reference to the new owner",
+			args: args{
+				obj: &corev1.Secret{
+					OwnerReferences: []metav1.OwnerReference{
+						ownerRefFixture("obj2", false),
+						ownerRefFixture("other", false),
+						ownerRefFixture("obj1", true),
+					},
+				},
+				newOwner: ownerRefFixture("obj2", true),
+			},
+			assertion: func(object metav1.Object) {
+				require.Equal(t, object.GetOwnerReferences(), []metav1.OwnerReference{
+					ownerRefFixture("obj2", true),
+					ownerRefFixture("other", false)})
 			},
 		},
 	}

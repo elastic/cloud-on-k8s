@@ -10,17 +10,28 @@ import (
 )
 
 // OverrideControllerReference overrides the controller owner reference with the given owner reference.
-// If there is no controller owner reference, the given one is appended to the existing owner references.
+// Owner references are keyed by UID: an existing reference to the same owner is replaced rather than duplicated,
+// for example to promote a non-controller reference to the controller one. If there is neither a controller owner
+// reference nor a reference to the same owner, the given one is appended to the existing owner references.
 func OverrideControllerReference(obj metav1.Object, newOwner metav1.OwnerReference) {
 	owners := obj.GetOwnerReferences()
-
-	ref := indexOfCtrlRef(owners)
-	if ref == -1 {
-		obj.SetOwnerReferences(append(owners, newOwner))
-		return
+	updated := make([]metav1.OwnerReference, 0, len(owners)+1)
+	replaced := false
+	for _, owner := range owners {
+		if (owner.Controller != nil && *owner.Controller) || owner.UID == newOwner.UID {
+			// keep the new owner at the position of the first reference it replaces
+			if !replaced {
+				updated = append(updated, newOwner)
+				replaced = true
+			}
+			continue
+		}
+		updated = append(updated, owner)
 	}
-	owners[ref] = newOwner
-	obj.SetOwnerReferences(owners)
+	if !replaced {
+		updated = append(updated, newOwner)
+	}
+	obj.SetOwnerReferences(updated)
 }
 
 // ControllerReference returns the controller owner reference (the one with the controller field set to true) of the given

@@ -328,6 +328,7 @@ func TestReconcileResource(t *testing.T) {
 					Owner: &appsv1.Deployment{
 						Namespace: objectKey.Namespace,
 						Name:      "owner",
+						UID:       "owner-uid",
 					},
 					NeedsUpdate: func() bool {
 						return false
@@ -339,13 +340,48 @@ func TestReconcileResource(t *testing.T) {
 				&corev1.Secret{
 					Namespace:       objectKey.Namespace,
 					Name:            objectKey.Name,
-					OwnerReferences: []metav1.OwnerReference{{Name: "user", Controller: nil}},
+					OwnerReferences: []metav1.OwnerReference{{Name: "user", UID: "user-uid", Controller: nil}},
 				},
 			},
 			serverStateAssertion: func(serverState corev1.Secret) {
 				require.Len(t, serverState.OwnerReferences, 2)
 				require.Equal(t, "user", serverState.OwnerReferences[0].Name)
 				require.Equal(t, "owner", serverState.OwnerReferences[1].Name)
+			},
+		},
+		{
+			name: "Promote an existing non-controller reference to the owner instead of duplicating it",
+			args: func() args {
+				return args{
+					Expected:   obj.DeepCopy(),
+					Reconciled: &corev1.Secret{},
+					Owner: &appsv1.Deployment{
+						Namespace: objectKey.Namespace,
+						Name:      "owner",
+						UID:       "owner-uid",
+					},
+					NeedsUpdate: func() bool {
+						return false
+					},
+					UpdateReconciled: noopModifier,
+				}
+			},
+			initialObjects: []client.Object{
+				&corev1.Secret{
+					Namespace: objectKey.Namespace,
+					Name:      objectKey.Name,
+					OwnerReferences: []metav1.OwnerReference{
+						{Name: "user", UID: "user-uid"},
+						{APIVersion: "apps/v1", Kind: "Deployment", Name: "owner", UID: "owner-uid"},
+					},
+				},
+			},
+			serverStateAssertion: func(serverState corev1.Secret) {
+				require.Len(t, serverState.OwnerReferences, 2)
+				require.Equal(t, "user", serverState.OwnerReferences[0].Name)
+				require.Equal(t, types.UID("owner-uid"), serverState.OwnerReferences[1].UID)
+				require.NotNil(t, serverState.OwnerReferences[1].Controller)
+				require.True(t, *serverState.OwnerReferences[1].Controller)
 			},
 		},
 		{
@@ -359,6 +395,7 @@ func TestReconcileResource(t *testing.T) {
 					Owner: &appsv1.Deployment{
 						Namespace: objectKey.Namespace,
 						Name:      "owner",
+						UID:       "owner-uid",
 					},
 					NeedsUpdate: func() bool {
 						return false
@@ -378,7 +415,7 @@ func TestReconcileResource(t *testing.T) {
 					Name:            objectKey.Name,
 					Annotations:     map[string]string{"user": "annotation"},
 					Finalizers:      []string{"user/finalizer"},
-					OwnerReferences: []metav1.OwnerReference{{Name: "user", Controller: nil}},
+					OwnerReferences: []metav1.OwnerReference{{Name: "user", UID: "user-uid", Controller: nil}},
 					Data:            secretData,
 				},
 			},
