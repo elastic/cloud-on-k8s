@@ -562,7 +562,7 @@ tests:
           path: spec.template.spec.securityContext
           value:
             runAsNonRoot: true
-  - it: restricted-pss profile sets the RuntimeDefault seccomp profile
+  - it: restricted-pss profile sets the RuntimeDefault seccomp profile and no host networking
     values:
       - ../../profile-restricted-pss.yaml
     asserts:
@@ -573,3 +573,6 @@ tests:
             runAsNonRoot: true
             seccompProfile:
               type: RuntimeDefault
+      - template: statefulset.yaml
+        notExists:
+          path: spec.template.spec.hostNetwork
