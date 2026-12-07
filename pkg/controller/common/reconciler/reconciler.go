@@ -12,6 +12,7 @@ import (
 	"github.com/pkg/errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,7 +29,9 @@ type Params struct {
 	Context context.Context
 	// Client k8s client to use
 	Client k8s.Client
-	// Owner will be set as the controller reference
+	// Owner will be set as the controller reference. On existing resources, the controller reference is added, or
+	// replaced when any of its fields differs, and an existing reference with the same UID is promoted. Other owner
+	// references are kept. When only the controller reference differs, PreUpdate, UpdateReconciled and PostUpdate are skipped.
 	Owner client.Object
 	// Expected the expected state of the resource going into reconciliation.
 	Expected client.Object
@@ -39,13 +42,16 @@ type Params struct {
 	NeedsUpdate func() bool
 	// NeedsRecreate returns true when the object to be reconciled needs to be deleted and re-created because it cannot be updated.
 	NeedsRecreate func() bool
-	// UpdateReconciled modifies the resource pointed to by Reconciled to reflect the state of Expected
+	// UpdateReconciled modifies the resource pointed to by Reconciled to reflect the state of Expected.
+	// It is not called when only the controller owner reference needs to be updated.
 	UpdateReconciled func()
 	// PreCreate is called just before the creation of the resource.
 	PreCreate func() error
 	// PreUpdate is called just before the update of the resource.
+	// It is not called when only the controller owner reference needs to be updated.
 	PreUpdate func() error
 	// PostUpdate is called immediately after the resource is successfully updated.
+	// It is not called when only the controller owner reference has been updated.
 	PostUpdate func()
 }
 
@@ -145,42 +151,49 @@ func ReconcileResource(params Params) error {
 		return create()
 	}
 
+	expectedMeta, err := meta.Accessor(params.Expected)
+	if err != nil {
+		return err
+	}
+	reconciledMeta, err := meta.Accessor(params.Reconciled)
+	if err != nil {
+		return err
+	}
+	needsUpdate := params.NeedsUpdate()
+	// the controller owner reference may be missing or outdated even if nothing else needs to be updated
+	needsOwnerUpdate := k8s.NeedsControllerReferenceUpdate(reconciledMeta, expectedMeta)
+
 	//nolint:nestif
 	// Update if needed
-	if params.NeedsUpdate() {
+	if needsUpdate || needsOwnerUpdate {
 		log.Info("Updating resource")
-		if params.PreUpdate != nil {
-			if err := params.PreUpdate(); err != nil {
-				return err
+		// when only the controller owner reference differs, keep the rest of the existing resource as is:
+		// UpdateReconciled may replace the whole resource with the expected one, which would drop
+		// metadata such as annotations, finalizers or additional owner references set by users.
+		if needsUpdate {
+			if params.PreUpdate != nil {
+				if err := params.PreUpdate(); err != nil {
+					return err
+				}
 			}
-		}
-		reconciledMeta, err := meta.Accessor(params.Reconciled)
-		if err != nil {
-			return err
-		}
 
-		// retain the resource version to avoid unconditional updates
-		resourceVersion := reconciledMeta.GetResourceVersion()
-		params.UpdateReconciled()
-		// and set the resource version back into the resource to indicate the state we are basing the update off of
-		reconciledMeta.SetResourceVersion(resourceVersion)
-		// also keep the owner references up to date
-		expectedMeta, err := meta.Accessor(params.Expected)
-		if err != nil {
-			return err
+			// retain the resource version to avoid unconditional updates
+			resourceVersion := reconciledMeta.GetResourceVersion()
+			params.UpdateReconciled()
+			// and set the resource version back into the resource to indicate the state we are basing the update off of
+			reconciledMeta.SetResourceVersion(resourceVersion)
 		}
-		expectedOwners := expectedMeta.GetOwnerReferences()
-		if expectedOwners != nil {
-			// we can safely assume we have just one reference here given that it was created just above
-			// but we don't want to replace wholesale in case a user has set an additional reference
-			k8s.OverrideControllerReference(reconciledMeta, expectedOwners[0])
+		// also keep the controller owner reference up to date,
+		// but don't replace the references wholesale in case a user has set an additional reference
+		if expectedCtrlRef := metav1.GetControllerOf(expectedMeta); expectedCtrlRef != nil {
+			k8s.OverrideControllerReference(reconciledMeta, *expectedCtrlRef)
 		}
 
 		err = params.Client.Update(params.Context, params.Reconciled) //nolint:ssacrlint // generic helper for non-ECK-CR resources; callers must not pass ECK CRs
 		if err != nil {
 			return err
 		}
-		if params.PostUpdate != nil {
+		if needsUpdate && params.PostUpdate != nil {
 			params.PostUpdate()
 		}
 		log.Info("Updated resource successfully", resourceVersionKey, params.Reconciled.GetResourceVersion())

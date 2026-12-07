@@ -270,16 +270,8 @@ func ReconcileClientCertTrustSource(
 		Labels:      secretLabels,
 		Annotations: secretAnnotations,
 	}
-	// Also update a trust source controlled by a previous server of the same name, which has not been garbage
-	// collected yet: ReconcileSecret does not compare owner references. Left alone, it would be ignored as soon as
-	// the garbage collector removes it.
-	needsReOwning := func(p *reconciler.Params) {
-		needsUpdate := p.NeedsUpdate
-		p.NeedsUpdate = func() bool {
-			return needsUpdate() || !metav1.IsControlledBy(p.Reconciled, server)
-		}
-	}
-	_, err := reconciler.ReconcileSecret(ctx, c, expected, server, needsReOwning)
+	// ReconcileResource also takes over a trust source controlled by a previous server of the same name.
+	_, err := reconciler.ReconcileSecret(ctx, c, expected, server)
 	return err
 }
 

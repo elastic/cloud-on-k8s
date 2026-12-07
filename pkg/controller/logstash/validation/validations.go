@@ -7,6 +7,7 @@ package validation
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -18,11 +19,16 @@ import (
 	stackmon "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	volumevalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume/validations"
+	lsvolume "github.com/elastic/cloud-on-k8s/v3/pkg/controller/logstash/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
 const (
-	pvcImmutableMsg = "Volume claim templates can only have storage requests modified"
+	pvcImmutableMsg = "Volume claim templates can only have storage requests modified. " +
+		"If spec.volumeClaimTemplates has no logstash-data claim and spec.podTemplate.spec.volumes has no logstash-data volume, " +
+		"an implicit logstash-data claim is used (accessModes ReadWriteOnce, storageClassName omitted). " +
+		"An explicit logstash-data claim must match it, except for the storage request. " +
+		"Adding a logstash-data volume to spec.podTemplate.spec.volumes removes the implicit claim."
 )
 
 type validation func(*lsv1alpha1.Logstash) field.ErrorList
@@ -152,15 +158,37 @@ func checkPVCchanges(ctx context.Context, current *lsv1alpha1.Logstash, proposed
 		return errs
 	}
 
+	// The default claim is only added to the in-memory object during reconciliation, never stored in the spec.
+	// Resolve it on both sides the same way the driver does, so an explicit claim that matches the default
+	// is not seen as a new or modified claim.
+	currentClaims := lsvolume.AppendDefaultPVCs(current.Spec.VolumeClaimTemplates, current.Spec.PodTemplate.Spec)
+	proposedClaims := lsvolume.AppendDefaultPVCs(proposed.Spec.VolumeClaimTemplates, proposed.Spec.PodTemplate.Spec)
+
 	// Check that no modification was made to the claims, except on storage requests.
 	if !apiequality.Semantic.DeepEqual(
-		claimsWithoutStorageReq(current.Spec.VolumeClaimTemplates),
-		claimsWithoutStorageReq(proposed.Spec.VolumeClaimTemplates),
+		claimsWithoutStorageReq(currentClaims),
+		claimsWithoutStorageReq(proposedClaims),
 	) {
 		errs = append(errs, field.Invalid(field.NewPath("spec").Child("volumeClaimTemplates"), proposed.Spec.VolumeClaimTemplates, pvcImmutableMsg))
 	}
 
-	if err := volumevalidations.ValidateClaimsStorageUpdate(ctx, k8sClient, current.Spec.VolumeClaimTemplates, proposed.Spec.VolumeClaimTemplates, validateStorageClass); err != nil {
+	// CompareStorageRequests ignores zero sizes, so reject a claim that drops a non-zero request to zero or none.
+	for _, claim := range proposedClaims {
+		if !claim.Spec.Resources.Requests.Storage().IsZero() {
+			continue
+		}
+		if slices.ContainsFunc(currentClaims, func(cur corev1.PersistentVolumeClaim) bool {
+			return cur.Name == claim.Name && !cur.Spec.Resources.Requests.Storage().IsZero()
+		}) {
+			errs = append(errs, field.Invalid(
+				field.NewPath("spec").Child("volumeClaimTemplates"),
+				proposed.Spec.VolumeClaimTemplates,
+				fmt.Sprintf("storage request of claim %s must be greater than zero", claim.Name),
+			))
+		}
+	}
+
+	if err := volumevalidations.ValidateClaimsStorageUpdate(ctx, k8sClient, currentClaims, proposedClaims, validateStorageClass); err != nil {
 		errs = append(errs, field.Invalid(
 			field.NewPath("spec").Child("volumeClaimTemplates"),
 			proposed.Spec.VolumeClaimTemplates,
@@ -171,11 +199,14 @@ func checkPVCchanges(ctx context.Context, current *lsv1alpha1.Logstash, proposed
 	return errs
 }
 
-// claimsWithoutStorageReq returns a copy of the given claims, with all storage requests set to the empty quantity.
+// claimsWithoutStorageReq returns a copy of the given claims with all storage requests set to the empty quantity.
 func claimsWithoutStorageReq(claims []corev1.PersistentVolumeClaim) []corev1.PersistentVolumeClaim {
 	result := make([]corev1.PersistentVolumeClaim, 0, len(claims))
 	for _, claim := range claims {
 		patchedClaim := *claim.DeepCopy()
+		if patchedClaim.Spec.Resources.Requests == nil {
+			patchedClaim.Spec.Resources.Requests = corev1.ResourceList{}
+		}
 		patchedClaim.Spec.Resources.Requests[corev1.ResourceStorage] = resource.Quantity{}
 		result = append(result, patchedClaim)
 	}
