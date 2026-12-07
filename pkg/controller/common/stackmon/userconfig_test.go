@@ -31,7 +31,7 @@ import (
 // testModules are the modules the operator configures in the Beats of the tests.
 var testModules = validations.ManagedModules{Metricbeat: []string{"elasticsearch"}, Filebeat: []string{"elasticsearch"}}
 
-const invalidOutputMsg = "Only the elasticsearch output can be configured, the operator injects its connection settings"
+const invalidOutputMsg = "Only the `elasticsearch` output can be configured, the operator injects its connection settings"
 
 func userConfigSecret(name, key, content string) *corev1.Secret {
 	return &corev1.Secret{Namespace: "ns", Name: name, Data: map[string][]byte{key: []byte(content)}}

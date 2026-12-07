@@ -32,9 +32,9 @@ const (
 	EmptyConfigRefMsg = "`secretName` must be set"
 
 	ConfigWithoutElasticsearchRefsMsg = "The Beat is only deployed when `elasticsearchRefs` is set, remove the configuration or set `elasticsearchRefs`"
-	InvalidOutputMsg                  = "Only the elasticsearch output can be configured, the operator injects its connection settings"
-	OutputOwnedSettingMsg             = "The operator manages this setting of the elasticsearch output, to keep the Beat connected to the monitoring cluster"
-	CloudSettingsMsg                  = "The cloud settings would overwrite the hosts and credentials of the elasticsearch output, which the operator manages"
+	InvalidOutputMsg                  = "Only the `elasticsearch` output can be configured, the operator injects its connection settings"
+	OutputOwnedSettingMsg             = "The operator manages this setting of the `elasticsearch` output, to keep the Beat connected to the monitoring cluster"
+	CloudSettingsMsg                  = "The cloud settings would overwrite the hosts and credentials of the `elasticsearch` output, which the operator manages"
 	NotAMapMsg                        = "Must be a map of settings"
 
 	// elasticsearchOutput is the only output the monitoring Beats can be configured with.
@@ -43,7 +43,7 @@ const (
 	cloudSection = "cloud"
 )
 
-// OutputOwnedKeys are the keys of the Elasticsearch output that the operator owns: the ones that define where and how
+// OutputOwnedKeys are the keys of the `elasticsearch` output that the operator owns: the ones that define where and how
 // the Beat connects, generated from the association with the monitoring cluster, and `enabled`, as the Beat must keep
 // its only output. The user configuration cannot set them.
 var OutputOwnedKeys = []string{
@@ -242,7 +242,7 @@ func validateConfig(b BeatConfig, managedModules []string) field.ErrorList {
 }
 
 // ValidateOutput rejects a Beat configuration that defines an output other than Elasticsearch, in nested or dotted
-// form, that sets one of the OutputOwnedKeys of the Elasticsearch output, or that sets `cloud`: a Beat only supports
+// form, that sets one of the OutputOwnedKeys of the `elasticsearch` output, or that sets `cloud`: a Beat only supports
 // one output, and the operator generates its connection settings. `output` and `output.elasticsearch` must be maps, as
 // they are merged with the generated output. It also runs at reconcile time. A nil configuration is valid.
 func ValidateOutput(cfg *settings.CanonicalConfig, path *field.Path) field.ErrorList {

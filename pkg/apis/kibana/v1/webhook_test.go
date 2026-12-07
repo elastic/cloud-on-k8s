@@ -410,7 +410,7 @@ func TestWebhook(t *testing.T) {
 				return serialize(t, ent)
 			},
 			Check: test.ValidationWebhookFailed(
-				`spec.monitoring.metrics.config.output.logstash: Forbidden: Only the elasticsearch output can be configured`,
+				"spec.monitoring.metrics.config.output.logstash: Forbidden: Only the `elasticsearch` output can be configured",
 			),
 		},
 		{
