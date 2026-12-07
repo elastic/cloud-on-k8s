@@ -62,7 +62,7 @@ This page lists the third-party dependencies used to build {{eck}} from the main
 | [k8s.io/apimachinery](https://github.com/kubernetes/apimachinery) | v0.37.3 | Apache-2.0 |
 | [k8s.io/client-go](https://github.com/kubernetes/client-go) | v0.37.3 | Apache-2.0 |
 | [k8s.io/klog/v2](https://github.com/kubernetes/klog) | v2.140.0 | Apache-2.0 |
-| [k8s.io/utils](https://github.com/kubernetes/utils) | v0.0.0-20261023123148-ca04ba58ecab | Apache-2.0 |
+| [k8s.io/utils](https://github.com/kubernetes/utils) | v0.0.0-20261203222508-229abab9d2c4 | Apache-2.0 |
 | [sigs.k8s.io/controller-runtime](https://sigs.k8s.io/controller-runtime) | v0.25.3 | Apache-2.0 |
 | [sigs.k8s.io/controller-tools](https://sigs.k8s.io/controller-tools) | v0.23.0 | Apache-2.0 |
 | [sigs.k8s.io/structured-merge-diff/v7](https://sigs.k8s.io/structured-merge-diff/v7) | v7.0.1 | Apache-2.0 |
