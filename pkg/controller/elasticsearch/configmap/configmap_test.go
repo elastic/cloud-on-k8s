@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -154,6 +155,31 @@ func TestReconcileScriptsConfigMap(t *testing.T) {
 				// Run validation
 				tt.validate(t, mockClient)
 			}
+		})
+	}
+}
+
+func TestReconcileScriptsConfigMap_PreStopAllocationDelay(t *testing.T) {
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		want        string
+	}{
+		{name: "unset", want: ""},
+		{name: "valid", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "10m"}, want: "10m"},
+		{name: "go duration is converted to an Elasticsearch time value", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "1h30m"}, want: "90m"},
+		{name: "sub-second duration", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "1.5s"}, want: "1500ms"},
+		{name: "invalid is ignored", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "nope"}, want: ""},
+		{name: "negative is ignored", annotations: map[string]string{esv1.RestartAllocationDelayAnnotation: "-1m"}, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := esv1.Elasticsearch{Name: "es", Namespace: "ns", Annotations: tt.annotations}
+			c := k8s.NewFakeClient()
+			require.NoError(t, ReconcileScriptsConfigMap(context.Background(), c, es, metadata.Metadata{}))
+			var cm corev1.ConfigMap
+			require.NoError(t, c.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: esv1.ScriptsConfigMap("es")}, &cm))
+			assert.Equal(t, tt.want, cm.Data[nodespec.PreStopAllocationDelayConfigKey])
 		})
 	}
 }

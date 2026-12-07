@@ -548,8 +548,8 @@ func AnnotatePodsWithBuilderHash(b Builder, k *test.K8sClient) []test.Step {
 		{
 			Name: "Annotate Pods with a hash of their Builder spec",
 			Test: test.Eventually(func() error {
-				es := b.Elasticsearch
-				for _, nodeSet := range b.Elasticsearch.Spec.NodeSets {
+				es := b.buildElasticsearch()
+				for _, nodeSet := range es.Spec.NodeSets {
 					pods, err := es_sset.GetActualPodsForStatefulSet(k.Client, types.NamespacedName{
 						Namespace: es.Namespace,
 						Name:      esv1.StatefulSet(es.Name, nodeSet.Name),

@@ -125,6 +125,7 @@ agent:
     use_output: default
     logs: true
     metrics: true
+    metrics_period: 10s
 inputs:
   - id: logfile-system-835850a7-3f6b-4ae9-8d02-a9a15767cf39
     name: system-1
@@ -303,6 +304,7 @@ agent:
     use_output: monitoring
     logs: true
     metrics: true
+    metrics_period: 10s
 inputs:
   - id: logfile-system-835850a7-3f6b-4ae9-8d02-a9a15767cf39
     name: system-1

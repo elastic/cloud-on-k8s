@@ -516,8 +516,44 @@ func (b Builder) RuntimeObjects() []k8sclient.Object {
 	// Deep-copy before applying OCP modifications so the original builder is not mutated
 	// through the shared DaemonSetSpec pointer — phase builders (created via DeepCopy before
 	// RuntimeObjects runs) would otherwise miss the modification in UpgradeTestSteps.
-	b = b.withOCPSecurityContext()
+	b = b.withOCPSecurityContext().withFleetCheckinBackoff()
 	return append(b.AdditionalObjects, &b.Agent)
+}
+
+// withFleetCheckinBackoff returns a copy of the builder whose fleet-managed Agent retries failed Fleet check-ins sooner
+// than the default backoff (60s to 10m), so that it reconnects quickly once Fleet Server is restarted or its
+// certificates are rotated. The backoff settings are supported from 9.2.0. They are added to spec.config, and the Agent
+// is left unchanged when it uses spec.configRef or already sets fleet.checkin.
+func (b Builder) withFleetCheckinBackoff() Builder {
+	if b.Agent.Spec.Mode != agentv1alpha1.AgentFleetMode || b.Agent.Spec.ConfigRef != nil ||
+		version.MustParse(b.Agent.Spec.Version).LT(version.MinFor(9, 2, 0)) {
+		return b
+	}
+	data := map[string]any{}
+	if b.Agent.Spec.Config != nil && b.Agent.Spec.Config.Data != nil {
+		data = b.Agent.Spec.Config.Data
+	}
+	userCfg, err := settings.NewCanonicalConfigFrom(data)
+	if err != nil {
+		panic(err)
+	}
+	if userCfg.HasChildConfig("fleet.checkin") {
+		return b
+	}
+	merged := settings.MustCanonicalConfig(map[string]any{
+		"fleet.checkin.request_backoff_init": "5s",
+		"fleet.checkin.request_backoff_max":  "30s",
+	})
+	if err := merged.MergeWith(userCfg); err != nil {
+		panic(err)
+	}
+	var out map[string]any
+	if err := merged.Unpack(&out); err != nil {
+		panic(err)
+	}
+	// replace only the config, so that b.PodTemplate keeps pointing at the Pod template of b.Agent
+	b.Agent.Spec.Config = &commonv1.Config{Data: out}
+	return b
 }
 
 // withOCPSecurityContext returns a copy of the builder with the OCP-required privileged

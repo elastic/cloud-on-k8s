@@ -21,6 +21,7 @@ import (
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1alpha1"
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
@@ -114,6 +115,21 @@ func Test_validPVCModification(t *testing.T) {
 			Spec: esv1.ElasticsearchSpec{Version: "8.0.0", NodeSets: nodeSets},
 		}
 	}
+	// defaultClaimSsetClient returns a client holding the StatefulSet of a nodeSet created without claims
+	// (hence with the default claim), and a default StorageClass that may or may not allow expansion.
+	defaultClaimSsetClient := func(allowExpansion bool) k8s.Client {
+		return k8s.NewFakeClient(
+			&appsv1.StatefulSet{
+				Namespace: "ns", Name: "cluster-es-set1",
+				Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: volume.DefaultVolumeClaimTemplates},
+			},
+			&storagev1.StorageClass{
+				Name:                 "default-sc",
+				Annotations:          map[string]string{"storageclass.kubernetes.io/is-default-class": "true"},
+				AllowVolumeExpansion: &allowExpansion,
+			},
+		)
+	}
 	type args struct {
 		current              esv1.Elasticsearch
 		proposed             esv1.Elasticsearch
@@ -121,9 +137,10 @@ func Test_validPVCModification(t *testing.T) {
 		validateStorageClass bool
 	}
 	tests := []struct {
-		name    string
-		args    args
-		wantErr bool
+		name       string
+		args       args
+		wantErr    bool
+		wantErrMsg string
 	}{
 		{
 			name: "no changes in the claims: ok",
@@ -656,12 +673,226 @@ func Test_validPVCModification(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		{
+			name: "explicit default claim with the same size added to a nodeSet created without claims: ok",
+			args: args{
+				current:              es([]esv1.NodeSet{{Name: "set1"}}),
+				proposed:             es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{volume.DefaultDataVolumeClaim}}}),
+				k8sClient:            defaultClaimSsetClient(true),
+				validateStorageClass: true,
+			},
+		},
+		{
+			name: "storage increase via explicit default claim on a nodeSet created without claims, expansion allowed: ok",
+			args: args{
+				current:              es([]esv1.NodeSet{{Name: "set1"}}),
+				proposed:             es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "2Gi")}}}),
+				k8sClient:            defaultClaimSsetClient(true),
+				validateStorageClass: true,
+			},
+		},
+		{
+			name: "storage increase via explicit default claim on a nodeSet created without claims, expansion not allowed: error",
+			args: args{
+				current:              es([]esv1.NodeSet{{Name: "set1"}}),
+				proposed:             es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "2Gi")}}}),
+				k8sClient:            defaultClaimSsetClient(false),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: "does not support volume expansion",
+		},
+		{
+			name: "explicit claim with a different name added to a nodeSet created without claims: error",
+			args: args{
+				current:              es([]esv1.NodeSet{{Name: "set1"}}),
+				proposed:             es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{sampleClaim}}}),
+				k8sClient:            defaultClaimSsetClient(true),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: pvcClaimChangedErrMsg,
+		},
+		{
+			name: "explicit default claim with a storage class added to a nodeSet created without claims: error",
+			args: args{
+				current:              es([]esv1.NodeSet{{Name: "set1"}}),
+				proposed:             es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageClass(volume.DefaultDataVolumeClaim, "default-sc")}}}),
+				k8sClient:            defaultClaimSsetClient(true),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: pvcClaimChangedErrMsg,
+		},
+		{
+			name: "explicit default claim with a different access mode added to a nodeSet created without claims: error",
+			args: args{
+				current:              es([]esv1.NodeSet{{Name: "set1"}}),
+				proposed:             es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withAccessMode(volume.DefaultDataVolumeClaim, corev1.ReadWriteMany)}}}),
+				k8sClient:            defaultClaimSsetClient(true),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: pvcClaimChangedErrMsg,
+		},
+		{
+			name: "explicit default claim removed from a nodeSet: ok",
+			args: args{
+				current:              es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{volume.DefaultDataVolumeClaim}}}),
+				proposed:             es([]esv1.NodeSet{{Name: "set1"}}),
+				k8sClient:            defaultClaimSsetClient(true),
+				validateStorageClass: true,
+			},
+		},
+		{
+			name: "explicit 2Gi default claim removed after the StatefulSet was expanded to 2Gi: error",
+			args: args{
+				current:  es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "2Gi")}}}),
+				proposed: es([]esv1.NodeSet{{Name: "set1"}}),
+				k8sClient: k8s.NewFakeClient(
+					&appsv1.StatefulSet{
+						Namespace: "ns", Name: "cluster-es-set1",
+						Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "2Gi")}},
+					}),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: "decreasing storage size is not supported",
+		},
+		{
+			name: "explicit 2Gi default claim removed while the StatefulSet is still at 1Gi (rollback): ok",
+			args: args{
+				current:  es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "2Gi")}}}),
+				proposed: es([]esv1.NodeSet{{Name: "set1"}}),
+				k8sClient: k8s.NewFakeClient(
+					&appsv1.StatefulSet{
+						Namespace: "ns", Name: "cluster-es-set1",
+						Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "1Gi")}},
+					}),
+				validateStorageClass: true,
+			},
+		},
+		{
+			name: "storage decrease via explicit default claim on a nodeSet created without claims: error",
+			args: args{
+				current:              es([]esv1.NodeSet{{Name: "set1"}}),
+				proposed:             es([]esv1.NodeSet{{Name: "set1", VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "0.5Gi")}}}),
+				k8sClient:            defaultClaimSsetClient(true),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: "decreasing storage size is not supported",
+		},
+		{
+			name: "elasticsearch-data volume provided by the pod template on both sides: no default claim, explicit claim is a change: error",
+			args: args{
+				current: es([]esv1.NodeSet{{Name: "set1", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+					Volumes: []corev1.Volume{{Name: volume.ElasticsearchDataVolumeName, EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+				}}}}),
+				proposed: es([]esv1.NodeSet{{Name: "set1", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+					Volumes: []corev1.Volume{{Name: volume.ElasticsearchDataVolumeName, EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+				}}, VolumeClaimTemplates: []corev1.PersistentVolumeClaim{volume.DefaultDataVolumeClaim}}}),
+				k8sClient:            k8s.NewFakeClient(),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: pvcClaimChangedErrMsg,
+		},
+		{
+			name: "elasticsearch-data volume added to the pod template of a nodeSet on the default claim: error",
+			args: args{
+				current: es([]esv1.NodeSet{{Name: "set1"}}),
+				proposed: es([]esv1.NodeSet{{Name: "set1", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+					Volumes: []corev1.Volume{{Name: volume.ElasticsearchDataVolumeName, EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+				}}}}),
+				k8sClient:            k8s.NewFakeClient(),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: pvcClaimChangedErrMsg,
+		},
+		{
+			name: "autoscaled nodeSet: explicit 1Gi default claim added, size check skipped: ok",
+			args: args{
+				current:  es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("5Gi"))}}}),
+				proposed: es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("5Gi"))}, VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "1Gi")}}}),
+				k8sClient: k8s.NewFakeClient(
+					autoscalerWithStoragePolicy([]string{"data"}),
+					&appsv1.StatefulSet{
+						Namespace: "ns", Name: "cluster-es-data",
+						Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "5Gi")}},
+					}),
+				validateStorageClass: true,
+			},
+		},
+		{
+			name: "autoscaled nodeSet: explicit 1Gi default claim removed, size check skipped: ok",
+			args: args{
+				current:  es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("5Gi"))}, VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "1Gi")}}}),
+				proposed: es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("5Gi"))}}}),
+				k8sClient: k8s.NewFakeClient(
+					autoscalerWithStoragePolicy([]string{"data"}),
+					&appsv1.StatefulSet{
+						Namespace: "ns", Name: "cluster-es-data",
+						Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "5Gi")}},
+					}),
+				validateStorageClass: true,
+			},
+		},
+		{
+			name: "autoscaled nodeSet: explicit default claim with a storage class added: error",
+			args: args{
+				current:  es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("5Gi"))}}}),
+				proposed: es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("5Gi"))}, VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageClass(withStorageReq(volume.DefaultDataVolumeClaim, "1Gi"), "default-sc")}}}),
+				k8sClient: k8s.NewFakeClient(
+					autoscalerWithStoragePolicy([]string{"data"}),
+					&appsv1.StatefulSet{
+						Namespace: "ns", Name: "cluster-es-data",
+						Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "5Gi")}},
+					}),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: pvcClaimChangedErrMsg,
+		},
+		{
+			name: "autoscaled nodeSet: explicit default claim with a different access mode added: error",
+			args: args{
+				current:  es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("5Gi"))}}}),
+				proposed: es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("5Gi"))}, VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withAccessMode(withStorageReq(volume.DefaultDataVolumeClaim, "1Gi"), corev1.ReadWriteMany)}}}),
+				k8sClient: k8s.NewFakeClient(
+					autoscalerWithStoragePolicy([]string{"data"}),
+					&appsv1.StatefulSet{
+						Namespace: "ns", Name: "cluster-es-data",
+						Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "5Gi")}},
+					}),
+				validateStorageClass: true,
+			},
+			wantErr:    true,
+			wantErrMsg: pvcClaimChangedErrMsg,
+		},
+		{
+			name: "resources.storage 2Gi (StatefulSet at 2Gi): explicit 1Gi default claim added, override prevents false decrease: ok",
+			args: args{
+				current:  es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("2Gi"))}}}),
+				proposed: es([]esv1.NodeSet{{Name: "data", Config: &commonv1.Config{Data: map[string]any{"node.roles": []string{"data"}}}, Resources: esv1.NodeSetResources{Storage: new(resource.MustParse("2Gi"))}, VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "1Gi")}}}),
+				k8sClient: k8s.NewFakeClient(
+					&appsv1.StatefulSet{
+						Namespace: "ns", Name: "cluster-es-data",
+						Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{withStorageReq(volume.DefaultDataVolumeClaim, "2Gi")}},
+					}),
+				validateStorageClass: true,
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			errs := validPVCModification(context.Background(), tt.args.current, tt.args.proposed, tt.args.k8sClient, tt.args.validateStorageClass)
 			if tt.wantErr {
 				require.NotEmpty(t, errs)
+				if tt.wantErrMsg != "" {
+					require.Contains(t, errs.ToAggregate().Error(), tt.wantErrMsg)
+				}
 			} else {
 				require.Empty(t, errs)
 			}
