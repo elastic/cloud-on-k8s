@@ -17,6 +17,7 @@ import (
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/beatconfig"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/driver"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/events"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
@@ -93,8 +94,8 @@ func reconcileBeatUserConfig(
 
 	cfg, err := beatUserConfig(ctx, d.K8sClient(), resourceNsn.Namespace, b)
 	if err == nil {
-		// the same check as when the sidecar configuration is built, see settings.MergeModules
-		if err = settings.ValidateModuleEntries(cfg, b.ModulesPath(), managedModules, validations.ModuleConnectionKeys); err != nil {
+		// the same check as when the sidecar configuration is built, see beatconfig.MergeModules
+		if err = beatconfig.ValidateModuleEntries(cfg, b.ModulesPath(), managedModules, validations.ModuleConnectionKeys); err != nil {
 			err = fmt.Errorf("%s: %w", userConfigSource(resourceNsn.Namespace, b), err)
 		}
 	}
@@ -116,19 +117,19 @@ func reconcileBeatUserConfig(
 	return err
 }
 
-// isConfigError reports whether err, returned by beatUserConfig or settings.ValidateModuleEntries, is a problem with the
+// isConfigError reports whether err, returned by beatUserConfig or beatconfig.ValidateModuleEntries, is a problem with the
 // user configuration, rather than an error reading the Secret.
 func isConfigError(err error) bool {
 	if errors.Is(err, common.ErrMissingConfigKey) {
 		return true
 	}
-	if _, ok := errors.AsType[*settings.InvalidModulesError](err); ok {
+	if _, ok := errors.AsType[*beatconfig.InvalidModulesError](err); ok {
 		return true
 	}
-	if _, ok := errors.AsType[*settings.DuplicateModuleError](err); ok {
+	if _, ok := errors.AsType[*beatconfig.DuplicateModuleError](err); ok {
 		return true
 	}
-	if _, ok := errors.AsType[*settings.ProtectedModuleKeysError](err); ok {
+	if _, ok := errors.AsType[*beatconfig.ProtectedModuleKeysError](err); ok {
 		return true
 	}
 	// the field.ErrorList of the validation, as an aggregate

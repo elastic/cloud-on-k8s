@@ -17,6 +17,7 @@ import (
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/annotation"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/beatconfig"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/certificates"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/events"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
@@ -178,7 +179,7 @@ const autoOpsESModule = "autoops_es"
 // come from either the operator defaults or the user, while SSL paths are per-ES and only
 // known at reconcile time.
 func injectModuleConnectionSettings(cfg *settings.CanonicalConfig, sslEnabled bool, caCertPath, clientCertPath, clientKeyPath string) (*settings.CanonicalConfig, error) {
-	return settings.UpdateModules(cfg, autoOpsModulesPath, autoOpsESModule, func(mod map[string]any) {
+	return beatconfig.UpdateModules(cfg, autoOpsModulesPath, autoOpsESModule, func(mod map[string]any) {
 		mod["hosts"] = "${env:AUTOOPS_ES_URL}"
 		ssl := map[string]any{}
 		if sslEnabled {
@@ -240,7 +241,7 @@ func buildAutoOpsESConfigMap(policy autoopsv1alpha1.AutoOpsAgentPolicy, es esv1.
 	// does supply modules the operator's defaults are intentionally omitted, giving the user
 	// full control over which data is collected.
 	var defaultModulesCfg *settings.CanonicalConfig
-	if !settings.HasModule(autoOpsESModule, autoOpsModulesPath, userCfg, userSecretCfg) {
+	if !beatconfig.HasModule(autoOpsESModule, autoOpsModulesPath, userCfg, userSecretCfg) {
 		defaultModulesCfg, err = settings.ParseConfig([]byte(autoOpsDefaultModulesConfig))
 		if err != nil {
 			return corev1.ConfigMap{}, fmt.Errorf("while parsing default modules config: %w", err)

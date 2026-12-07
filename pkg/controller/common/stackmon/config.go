@@ -20,6 +20,7 @@ import (
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/association"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/beatconfig"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/certificates"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
@@ -184,7 +185,7 @@ func buildOutputConfig(ctx context.Context, client k8s.Client, assoc commonv1.As
 }
 
 // mergeConfig merges the base config, the user config and the generated config, in this order. Lists are appended,
-// except the modules, see settings.MergeModules. The user config must have passed validations.ValidateOutput, which
+// except the modules, see beatconfig.MergeModules. The user config must have passed validations.ValidateOutput, which
 // beatUserConfig ensures, as its output settings are merged with the generated ones instead of being replaced.
 func mergeConfig(beatName string, rawConfig string, userConfig *settings.CanonicalConfig, config map[string]any) ([]byte, error) {
 	cfg, err := settings.ParseConfig([]byte(rawConfig))
@@ -192,7 +193,7 @@ func mergeConfig(beatName string, rawConfig string, userConfig *settings.Canonic
 		return nil, err
 	}
 
-	cfg, err = settings.MergeModules(cfg, userConfig, []string{beatName, "modules"}, validations.ModuleConnectionKeys)
+	cfg, err = beatconfig.MergeModules(cfg, userConfig, []string{beatName, "modules"}, validations.ModuleConnectionKeys)
 	if err != nil {
 		return nil, fmt.Errorf("while merging the user configuration of %s: %w", beatName, err)
 	}

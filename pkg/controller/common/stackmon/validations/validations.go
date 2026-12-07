@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/beatconfig"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/monitoring"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
@@ -229,9 +230,9 @@ func validateConfig(b BeatConfig, managedModules []string) field.ErrorList {
 		return append(errs, field.Invalid(path.Child("config"), "", fmt.Sprintf("unable to parse the configuration: %s", err)))
 	}
 	errs = append(errs, ValidateOutput(cfg, path.Child("config"))...)
-	// the same check as when the sidecar configuration is built, see settings.MergeModules
-	if err := settings.ValidateModuleEntries(cfg, b.ModulesPath(), managedModules, ModuleConnectionKeys); err != nil {
-		if _, invalid := errors.AsType[*settings.InvalidModulesError](err); invalid {
+	// the same check as when the sidecar configuration is built, see beatconfig.MergeModules
+	if err := beatconfig.ValidateModuleEntries(cfg, b.ModulesPath(), managedModules, ModuleConnectionKeys); err != nil {
+		if _, invalid := errors.AsType[*beatconfig.InvalidModulesError](err); invalid {
 			errs = append(errs, field.Invalid(path.Child("config"), "", err.Error()))
 		} else {
 			errs = append(errs, field.Forbidden(path.Child("config"), err.Error()))

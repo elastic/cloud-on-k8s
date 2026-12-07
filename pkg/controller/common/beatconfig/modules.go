@@ -2,12 +2,14 @@
 // or more contributor license agreements. Licensed under the Elastic License 2.0;
 // you may not use this file except in compliance with the Elastic License 2.0.
 
-package settings
+package beatconfig
 
 import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
 )
 
 // moduleKey is the key identifying the module an entry configures, e.g. `module: elasticsearch`.
@@ -43,7 +45,7 @@ func moduleParent(raw map[string]any, path ...string) (map[string]any, bool) {
 
 // HasModule reports whether any of the given configs defines, in the list at path, at least one entry whose
 // `module` is moduleName. Nil configs are skipped.
-func HasModule(moduleName string, path []string, cfgs ...*CanonicalConfig) bool {
+func HasModule(moduleName string, path []string, cfgs ...*settings.CanonicalConfig) bool {
 	for _, cfg := range cfgs {
 		if cfg == nil {
 			continue
@@ -63,7 +65,7 @@ func HasModule(moduleName string, path []string, cfgs ...*CanonicalConfig) bool 
 
 // UpdateModules calls fn on every entry of the list at path whose `module` is moduleName, and returns a config
 // built from the updated data. fn may mutate the entry in place.
-func UpdateModules(cfg *CanonicalConfig, path []string, moduleName string, fn func(module map[string]any)) (*CanonicalConfig, error) {
+func UpdateModules(cfg *settings.CanonicalConfig, path []string, moduleName string, fn func(module map[string]any)) (*settings.CanonicalConfig, error) {
 	var raw map[string]any
 	if err := cfg.Unpack(&raw); err != nil {
 		return nil, fmt.Errorf("while unpacking config: %w", err)
@@ -73,7 +75,7 @@ func UpdateModules(cfg *CanonicalConfig, path []string, moduleName string, fn fu
 			fn(mod)
 		}
 	}
-	return NewCanonicalConfigFrom(raw)
+	return settings.NewCanonicalConfigFrom(raw)
 }
 
 // InvalidModulesError is returned by MergeModules and ValidateModuleEntries when the user config has a value that is
@@ -147,7 +149,7 @@ func (e *ProtectedModuleKeysError) Error() string {
 // appended.
 // The base config is expected to have at most one entry per module: a user entry is only merged into the first base
 // entry for its module.
-func MergeModules(base, user *CanonicalConfig, path []string, protectedKeys []string) (*CanonicalConfig, error) {
+func MergeModules(base, user *settings.CanonicalConfig, path []string, protectedKeys []string) (*settings.CanonicalConfig, error) {
 	if user == nil {
 		return base, nil
 	}
@@ -193,11 +195,11 @@ func MergeModules(base, user *CanonicalConfig, path []string, protectedKeys []st
 		}
 	}
 
-	mergedConfig, err := NewCanonicalConfigFrom(baseRaw)
+	mergedConfig, err := settings.NewCanonicalConfigFrom(baseRaw)
 	if err != nil {
 		return nil, err
 	}
-	userRest, err := NewCanonicalConfigFrom(userRaw)
+	userRest, err := settings.NewCanonicalConfigFrom(userRaw)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +212,7 @@ func MergeModules(base, user *CanonicalConfig, path []string, protectedKeys []st
 // ValidateModuleEntries returns the error MergeModules would return when merging user into a base config that has an
 // entry for each of the managedModules in the list at path. The error is a DuplicateModuleError, a
 // ProtectedModuleKeysError or an InvalidModulesError.
-func ValidateModuleEntries(user *CanonicalConfig, path []string, managedModules []string, protectedKeys []string) error {
+func ValidateModuleEntries(user *settings.CanonicalConfig, path []string, managedModules []string, protectedKeys []string) error {
 	if user == nil {
 		return nil
 	}

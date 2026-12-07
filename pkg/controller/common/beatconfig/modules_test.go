@@ -2,13 +2,15 @@
 // or more contributor license agreements. Licensed under the Elastic License 2.0;
 // you may not use this file except in compliance with the Elastic License 2.0.
 
-package settings
+package beatconfig
 
 import (
 	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
 )
 
 var testModulesPath = []string{"metricbeat", "modules"}
@@ -59,43 +61,43 @@ func Test_moduleEntries(t *testing.T) {
 }
 
 func TestHasModule(t *testing.T) {
-	withModules := func(modules ...any) *CanonicalConfig {
-		return MustCanonicalConfig(map[string]any{"metricbeat": map[string]any{"modules": modules}})
+	withModules := func(modules ...any) *settings.CanonicalConfig {
+		return settings.MustCanonicalConfig(map[string]any{"metricbeat": map[string]any{"modules": modules}})
 	}
 	tests := []struct {
 		name       string
 		moduleName string
-		cfgs       []*CanonicalConfig
+		cfgs       []*settings.CanonicalConfig
 		want       bool
 	}{
 		{
 			name:       "module defined",
 			moduleName: "a",
-			cfgs:       []*CanonicalConfig{withModules(map[string]any{"module": "a"})},
+			cfgs:       []*settings.CanonicalConfig{withModules(map[string]any{"module": "a"})},
 			want:       true,
 		},
 		{
 			name:       "only other modules defined",
 			moduleName: "a",
-			cfgs:       []*CanonicalConfig{withModules(map[string]any{"module": "b"})},
+			cfgs:       []*settings.CanonicalConfig{withModules(map[string]any{"module": "b"})},
 			want:       false,
 		},
 		{
 			name:       "defined in a later config",
 			moduleName: "a",
-			cfgs:       []*CanonicalConfig{withModules(map[string]any{"module": "b"}), withModules(map[string]any{"module": "a"})},
+			cfgs:       []*settings.CanonicalConfig{withModules(map[string]any{"module": "b"}), withModules(map[string]any{"module": "a"})},
 			want:       true,
 		},
 		{
 			name:       "nil configs are skipped",
 			moduleName: "a",
-			cfgs:       []*CanonicalConfig{nil, withModules(map[string]any{"module": "a"})},
+			cfgs:       []*settings.CanonicalConfig{nil, withModules(map[string]any{"module": "a"})},
 			want:       true,
 		},
 		{
 			name:       "no modules",
 			moduleName: "a",
-			cfgs:       []*CanonicalConfig{NewCanonicalConfig(), nil},
+			cfgs:       []*settings.CanonicalConfig{settings.NewCanonicalConfig(), nil},
 			want:       false,
 		},
 		{
@@ -157,11 +159,11 @@ func TestUpdateModules(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := UpdateModules(MustCanonicalConfig(tt.cfg), testModulesPath, tt.moduleName, func(module map[string]any) {
+			got, err := UpdateModules(settings.MustCanonicalConfig(tt.cfg), testModulesPath, tt.moduleName, func(module map[string]any) {
 				module["updated"] = true
 			})
 			require.NoError(t, err)
-			require.Equal(t, MustCanonicalConfig(tt.want), got)
+			require.Equal(t, settings.MustCanonicalConfig(tt.want), got)
 		})
 	}
 }
@@ -313,17 +315,17 @@ func TestMergeModules(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := MergeModules(MustCanonicalConfig(tt.base), MustCanonicalConfig(tt.user), testModulesPath, protected)
+			got, err := MergeModules(settings.MustCanonicalConfig(tt.base), settings.MustCanonicalConfig(tt.user), testModulesPath, protected)
 			require.NoError(t, err)
-			require.Equal(t, MustCanonicalConfig(tt.want), got)
+			require.Equal(t, settings.MustCanonicalConfig(tt.want), got)
 		})
 	}
 
 	t.Run("nil user config: base unchanged", func(t *testing.T) {
-		base := MustCanonicalConfig(withModules(baseModule()))
+		base := settings.MustCanonicalConfig(withModules(baseModule()))
 		got, err := MergeModules(base, nil, testModulesPath, protected)
 		require.NoError(t, err)
-		require.Equal(t, MustCanonicalConfig(withModules(baseModule())), got)
+		require.Equal(t, settings.MustCanonicalConfig(withModules(baseModule())), got)
 	})
 }
 
@@ -397,7 +399,7 @@ func TestMergeModules_errors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := MergeModules(MustCanonicalConfig(tt.base), MustCanonicalConfig(tt.user), testModulesPath, []string{"hosts", "password", "ssl"})
+			_, err := MergeModules(settings.MustCanonicalConfig(tt.base), settings.MustCanonicalConfig(tt.user), testModulesPath, []string{"hosts", "password", "ssl"})
 
 			gotErr := ""
 			if err != nil {
@@ -420,7 +422,7 @@ func TestValidateModuleEntries(t *testing.T) {
 	managed := []string{"a", "b"}
 	tests := []struct {
 		name    string
-		user    *CanonicalConfig
+		user    *settings.CanonicalConfig
 		wantErr string
 	}{
 		{
@@ -428,39 +430,39 @@ func TestValidateModuleEntries(t *testing.T) {
 		},
 		{
 			name: "no modules",
-			user: MustCanonicalConfig(map[string]any{"processors": []any{}}),
+			user: settings.MustCanonicalConfig(map[string]any{"processors": []any{}}),
 		},
 		{
 			name: "one entry for each managed module, without protected keys",
-			user: MustCanonicalConfig(withModules(map[string]any{"module": "a", "period": "1m"}, map[string]any{"module": "b"})),
+			user: settings.MustCanonicalConfig(withModules(map[string]any{"module": "a", "period": "1m"}, map[string]any{"module": "b"})),
 		},
 		{
 			name:    "two entries for a managed module",
-			user:    MustCanonicalConfig(withModules(map[string]any{"module": "a"}, map[string]any{"module": "b"}, map[string]any{"module": "a"})),
+			user:    settings.MustCanonicalConfig(withModules(map[string]any{"module": "a"}, map[string]any{"module": "b"}, map[string]any{"module": "a"})),
 			wantErr: `metricbeat.modules: several entries for the module a, which is already configured: at most one is allowed, and it is merged into the existing one`,
 		},
 		{
 			name:    "protected keys in the entry of a managed module, dotted form included",
-			user:    MustCanonicalConfig(withModules(map[string]any{"module": "b", "password": "user", "ssl.verification_mode": "none"})),
+			user:    settings.MustCanonicalConfig(withModules(map[string]any{"module": "b", "password": "user", "ssl.verification_mode": "none"})),
 			wantErr: `metricbeat.modules: the entry for the module b, which is already configured, cannot set password, ssl: they are managed by the operator`,
 		},
 		{
 			name:    "modules is a map",
-			user:    MustCanonicalConfig(map[string]any{"metricbeat": map[string]any{"modules": map[string]any{"module": "a"}}}),
+			user:    settings.MustCanonicalConfig(map[string]any{"metricbeat": map[string]any{"modules": map[string]any{"module": "a"}}}),
 			wantErr: `metricbeat.modules: must be a list of modules`,
 		},
 		{
 			name:    "modules is a scalar",
-			user:    MustCanonicalConfig(map[string]any{"metricbeat": map[string]any{"modules": "oops"}}),
+			user:    settings.MustCanonicalConfig(map[string]any{"metricbeat": map[string]any{"modules": "oops"}}),
 			wantErr: `metricbeat.modules: must be a list of modules`,
 		},
 		{
 			name: "modules is null",
-			user: MustCanonicalConfig(map[string]any{"metricbeat": map[string]any{"modules": nil}}),
+			user: settings.MustCanonicalConfig(map[string]any{"metricbeat": map[string]any{"modules": nil}}),
 		},
 		{
 			name: "protected keys and several entries for a module that is not managed",
-			user: MustCanonicalConfig(withModules(map[string]any{"module": "c", "hosts": []any{"https://user:9200"}}, map[string]any{"module": "c"})),
+			user: settings.MustCanonicalConfig(withModules(map[string]any{"module": "c", "hosts": []any{"https://user:9200"}}, map[string]any{"module": "c"})),
 		},
 	}
 	for _, tt := range tests {
