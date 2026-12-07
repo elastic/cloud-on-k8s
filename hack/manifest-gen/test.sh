@@ -47,6 +47,10 @@ check soft-multi-tenancy
 $MG --profile=istio > "${TEMP_DIR}/istio.yaml"
 check istio
 
+# restricted Pod Security Standard profile
+$MG --profile=restricted-pss > "${TEMP_DIR}/restricted-pss.yaml"
+check restricted-pss
+
 # no defaults file that overrides all default values
 $MG --values="${SCRIPT_DIR}/testdata/no_defaults.yaml" > "${TEMP_DIR}/no_defaults.yaml"
 check no_defaults
