@@ -748,6 +748,7 @@ func mustBuildExpectedConfigMaps(t *testing.T, es *esv1.Elasticsearch, resourceV
 				nodespec.LegacyReadinessProbeScriptConfigKey: nodespec.LegacyReadinessProbeScript,
 				nodespec.ReadinessPortProbeScriptConfigKey:   nodespec.ReadinessPortProbeScript,
 				nodespec.PreStopHookScriptConfigKey:          preStopScript,
+				nodespec.PreStopAllocationDelayConfigKey:     "",
 				initcontainer.PrepareFsScriptConfigKey:       fsScript,
 				initcontainer.SuspendScriptConfigKey:         initcontainer.SuspendScript,
 				initcontainer.SuspendedHostsFile:             initcontainer.RenderSuspendConfiguration(*es),

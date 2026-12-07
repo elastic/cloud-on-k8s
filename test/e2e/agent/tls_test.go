@@ -30,6 +30,7 @@ func TestFleetAgentWithoutTLS(t *testing.T) {
 	esBuilder := elasticsearch.NewBuilder(name).
 		WithVersion(v.String()).
 		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod).
 		WithTLSDisabled(true)
 
 	// Elasticsearch API keys are not automatically enabled in versions >= 7.16.0 and < 8.0.0 when TLS is disabled.

@@ -26,17 +26,26 @@ There are no known issues for ECK 3.6.0.
 
 ## 3.5.0 [elastic-cloud-kubernetes-350-known-issues]
 
+:::{include} ./_snippets/helm4_ssa_known_issue.md
+:::
+
 :::{include} ./_snippets/v35_watched_label_known_issue.md
 :::
 
 
 ## 3.4.1 [elastic-cloud-kubernetes-341-known-issues]
 
+:::{include} ./_snippets/helm4_ssa_known_issue.md
+:::
+
 :::{include} ./_snippets/v34_logstash_known_issue.md
 :::
 
 
 ## 3.4.0 [elastic-cloud-kubernetes-340-known-issues]
+
+:::{include} ./_snippets/helm4_ssa_known_issue.md
+:::
 
 :::{include} ./_snippets/v34_logstash_known_issue.md
 :::

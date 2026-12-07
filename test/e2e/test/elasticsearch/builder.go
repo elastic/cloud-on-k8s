@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -21,6 +22,7 @@ import (
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/container"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/volume"
 	"github.com/elastic/cloud-on-k8s/v3/test/e2e/cmd/run"
@@ -66,6 +68,8 @@ type Builder struct {
 	// allowedOwnedFields is the fieldpath.Set of spec paths the operator is permitted to own.
 	// Set via CheckFieldOwnershipWithAllowed; used by CheckK8sTestSteps when non-nil.
 	allowedOwnedFields *fieldpath.Set
+
+	httpShutdownGracePeriod string
 }
 
 func (b Builder) ResourceName() string {
@@ -89,6 +93,7 @@ func (b Builder) DeepCopy() *Builder {
 	if b.allowedOwnedFields != nil {
 		builderCopy.allowedOwnedFields = b.allowedOwnedFields.Copy()
 	}
+	builderCopy.httpShutdownGracePeriod = b.httpShutdownGracePeriod
 	return &builderCopy
 }
 
@@ -134,9 +139,9 @@ func (b Builder) WithOwnershipCheckAndAllowedFields(allowed *fieldpath.Set) Buil
 
 func (b Builder) GetExpectedElasticsearch() esv1.Elasticsearch {
 	if b.expectedElasticsearch != nil {
-		return *b.expectedElasticsearch
+		return b.build(*b.expectedElasticsearch)
 	}
-	return b.Elasticsearch
+	return b.buildElasticsearch()
 }
 
 var _ test.Builder = Builder{}
@@ -549,6 +554,51 @@ func (b Builder) WithAdditionalConfig(nodeSetCfg map[string]map[string]any) Buil
 	return b
 }
 
+// WithHTTPShutdownGracePeriod sets http.shutdown_grace_period on all node sets when building the Elasticsearch
+// resource. From 8.14.0, a stopping node waits for the HTTP requests in flight with no time limit by default, so long
+// polls such as those of Fleet Server hold each node restart until the Pod termination grace period ends. Earlier
+// versions are left unchanged. Passing an empty string leaves the setting unset.
+func (b Builder) WithHTTPShutdownGracePeriod(period string) Builder {
+	b.httpShutdownGracePeriod = period
+	return b
+}
+
+func (b Builder) buildElasticsearch() esv1.Elasticsearch {
+	return b.build(b.Elasticsearch)
+}
+
+func (b Builder) build(es esv1.Elasticsearch) esv1.Elasticsearch {
+	return applyHTTPShutdownGracePeriod(es, b.httpShutdownGracePeriod)
+}
+
+func applyHTTPShutdownGracePeriod(es esv1.Elasticsearch, period string) esv1.Elasticsearch {
+	if period == "" || version.MustParse(es.Spec.Version).LT(version.MinFor(8, 14, 0)) {
+		return es
+	}
+	gracePeriodCfg := settings.MustNewSingleValue("http.shutdown_grace_period", period)
+	newNodeSets := slices.Clone(es.Spec.NodeSets)
+	for i := range newNodeSets {
+		data := map[string]any{}
+		if newNodeSets[i].Config != nil && newNodeSets[i].Config.Data != nil {
+			data = newNodeSets[i].Config.Data
+		}
+		nodeCfg, err := settings.NewCanonicalConfigFrom(data)
+		if err != nil {
+			panic(err)
+		}
+		if err := nodeCfg.MergeWith(gracePeriodCfg); err != nil {
+			panic(err)
+		}
+		var out map[string]any
+		if err := nodeCfg.Unpack(&out); err != nil {
+			panic(err)
+		}
+		newNodeSets[i].Config = &commonv1.Config{Data: out}
+	}
+	es.Spec.NodeSets = newNodeSets
+	return es
+}
+
 func (b Builder) WithChangeBudget(maxSurge, maxUnavailable int32) Builder {
 	b.Elasticsearch.Spec.UpdateStrategy.ChangeBudget = esv1.ChangeBudget{
 		MaxSurge:       new(maxSurge),
@@ -674,7 +724,8 @@ func (b Builder) TolerateMutationChecksFailures() Builder {
 // -- Helper functions
 
 func (b Builder) RuntimeObjects() []client.Object {
-	return []client.Object{&b.Elasticsearch}
+	es := b.buildElasticsearch()
+	return []client.Object{&es}
 }
 
 func (b Builder) TriggersRollingUpgrade() bool {
@@ -684,12 +735,14 @@ func (b Builder) TriggersRollingUpgrade() bool {
 	// attempt do detect a rolling upgrade scenario
 	// Important: this only checks ES version and spec, other changes such as secure settings update
 	// are tricky to capture and ignored here.
-	isVersionUpgrade := b.MutatedFrom.Elasticsearch.Spec.Version != b.Elasticsearch.Spec.Version
-	httpOptionsChange := !reflect.DeepEqual(b.MutatedFrom.Elasticsearch.Spec.HTTP, b.Elasticsearch.Spec.HTTP)
+	initial := b.MutatedFrom.buildElasticsearch()
+	mutated := b.buildElasticsearch()
+	isVersionUpgrade := initial.Spec.Version != mutated.Spec.Version
+	httpOptionsChange := !reflect.DeepEqual(initial.Spec.HTTP, mutated.Spec.HTTP)
 	// the PKI realm is a static setting, enabling or disabling it restarts all the nodes
-	pkiChange := !reflect.DeepEqual(b.MutatedFrom.Elasticsearch.Spec.Auth.PKI, b.Elasticsearch.Spec.Auth.PKI)
-	for _, initialNs := range b.MutatedFrom.Elasticsearch.Spec.NodeSets {
-		for _, mutatedNs := range b.Elasticsearch.Spec.NodeSets {
+	pkiChange := !reflect.DeepEqual(initial.Spec.Auth.PKI, mutated.Spec.Auth.PKI)
+	for _, initialNs := range initial.Spec.NodeSets {
+		for _, mutatedNs := range mutated.Spec.NodeSets {
 			if initialNs.Name == mutatedNs.Name &&
 				(isVersionUpgrade || httpOptionsChange || pkiChange || !reflect.DeepEqual(initialNs, mutatedNs)) {
 				// a rolling upgrade is scheduled for that NodeSpec

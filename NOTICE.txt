@@ -222,11 +222,11 @@ Contents of probable licence file $GOMODCACHE/cloud.google.com/go/auth@v0.24.5/L
 
 --------------------------------------------------------------------------------
 Module  : cloud.google.com/go/storage
-Version : v1.71.0
-Time    : 2026-11-16T06:36:23Z
+Version : v1.71.1
+Time    : 2026-11-26T05:12:56Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/cloud.google.com/go/storage@v1.71.0/LICENSE:
+Contents of probable licence file $GOMODCACHE/cloud.google.com/go/storage@v1.71.1/LICENSE:
 
 
                                  Apache License
@@ -472,11 +472,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
 Module  : github.com/Azure/azure-sdk-for-go/sdk/storage/azblob
-Version : v1.8.3
-Time    : 2026-11-02T16:01:27Z
+Version : v1.8.4
+Time    : 2026-12-01T06:11:01Z
 Licence : MIT
 
-Contents of probable licence file $GOMODCACHE/github.com/!azure/azure-sdk-for-go/sdk/storage/azblob@v1.8.3/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/!azure/azure-sdk-for-go/sdk/storage/azblob@v1.8.4/LICENSE.txt:
 
     MIT License
 
@@ -562,11 +562,11 @@ THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2
-Version : v1.48.0
-Time    : 2026-11-10T19:15:21Z
+Version : v1.49.0
+Time    : 2026-12-01T02:33:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2@v1.48.0/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2@v1.49.0/LICENSE.txt:
 
 
                                  Apache License
@@ -774,11 +774,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2@v1.48
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/credentials
-Version : v1.21.3
-Time    : 2026-11-19T19:30:53Z
+Version : v1.21.7
+Time    : 2026-12-01T15:31:45Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/credentials@v1.21.3/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/credentials@v1.21.7/LICENSE.txt:
 
 
                                  Apache License
@@ -986,11 +986,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/crede
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/service/s3
-Version : v1.116.0
-Time    : 2026-11-18T19:39:37Z
+Version : v1.117.1
+Time    : 2026-12-01T02:33:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/s3@v1.116.0/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/s3@v1.117.1/LICENSE.txt:
 
 
                                  Apache License
@@ -5148,11 +5148,11 @@ THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 Module  : golang.org/x/crypto
-Version : v0.59.0
-Time    : 2026-11-11T07:23:42Z
+Version : v0.60.0
+Time    : 2026-12-04T22:11:39Z
 Licence : BSD-3-Clause
 
-Contents of probable licence file $GOMODCACHE/golang.org/x/crypto@v0.59.0/LICENSE:
+Contents of probable licence file $GOMODCACHE/golang.org/x/crypto@v0.60.0/LICENSE:
 
 Copyright 2009 The Go Authors.
 
@@ -5282,11 +5282,11 @@ limitations under the License.
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/api
-Version : v0.37.2
-Time    : 2026-10-28T07:53:31Z
+Version : v0.37.3
+Time    : 2026-11-25T16:58:09Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/api@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/api@v0.37.3/LICENSE:
 
 
                                  Apache License
@@ -5494,11 +5494,11 @@ Contents of probable licence file $GOMODCACHE/k8s.io/api@v0.37.2/LICENSE:
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/apimachinery
-Version : v0.37.2
-Time    : 2026-10-28T07:33:28Z
+Version : v0.37.3
+Time    : 2026-11-25T16:44:26Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/apimachinery@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/apimachinery@v0.37.3/LICENSE:
 
 
                                  Apache License
@@ -5706,11 +5706,11 @@ Contents of probable licence file $GOMODCACHE/k8s.io/apimachinery@v0.37.2/LICENS
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/client-go
-Version : v0.37.2
-Time    : 2026-10-28T08:22:09Z
+Version : v0.37.3
+Time    : 2026-11-25T17:19:18Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/client-go@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/client-go@v0.37.3/LICENSE:
 
 
                                  Apache License
@@ -6119,11 +6119,11 @@ third-party archives.
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/utils
-Version : v0.0.0-20261023123148-ca04ba58ecab
-Time    : 2026-10-23T12:31:48Z
+Version : v0.0.0-20261203222508-229abab9d2c4
+Time    : 2026-12-03T22:25:08Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/utils@v0.0.0-20261023123148-ca04ba58ecab/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/utils@v0.0.0-20261203222508-229abab9d2c4/LICENSE:
 
 
                                  Apache License
@@ -8770,11 +8770,11 @@ Contents of probable licence file $GOMODCACHE/cloud.google.com/go/longrunning@v1
 
 --------------------------------------------------------------------------------
 Module  : cloud.google.com/go/monitoring
-Version : v1.30.0
-Time    : 2026-07-13T21:14:48Z
+Version : v1.31.0
+Time    : 2026-09-24T19:36:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/cloud.google.com/go/monitoring@v1.30.0/LICENSE:
+Contents of probable licence file $GOMODCACHE/cloud.google.com/go/monitoring@v1.31.0/LICENSE:
 
 
                                  Apache License
@@ -8982,11 +8982,11 @@ Contents of probable licence file $GOMODCACHE/cloud.google.com/go/monitoring@v1.
 
 --------------------------------------------------------------------------------
 Module  : cloud.google.com/go/trace
-Version : v1.16.0
-Time    : 2026-05-07T21:21:33Z
+Version : v1.17.0
+Time    : 2026-09-24T19:36:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/cloud.google.com/go/trace@v1.16.0/LICENSE:
+Contents of probable licence file $GOMODCACHE/cloud.google.com/go/trace@v1.17.0/LICENSE:
 
 
                                  Apache License
@@ -9378,11 +9378,11 @@ Contents of probable licence file $GOMODCACHE/github.com/!azure!a!d/microsoft-au
 
 --------------------------------------------------------------------------------
 Module  : github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric
-Version : v0.62.0
-Time    : 2026-09-10T18:52:40Z
+Version : v0.63.0
+Time    : 2026-11-17T16:22:28Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/!google!cloud!platform/opentelemetry-operations-go/exporter/metric@v0.62.0/LICENSE:
+Contents of probable licence file $GOMODCACHE/github.com/!google!cloud!platform/opentelemetry-operations-go/exporter/metric@v0.63.0/LICENSE:
 
 
                                  Apache License
@@ -9590,11 +9590,11 @@ Contents of probable licence file $GOMODCACHE/github.com/!google!cloud!platform/
 
 --------------------------------------------------------------------------------
 Module  : github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/cloudmock
-Version : v0.62.0
-Time    : 2026-09-10T18:52:40Z
+Version : v0.63.0
+Time    : 2026-11-17T16:22:28Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/!google!cloud!platform/opentelemetry-operations-go/internal/cloudmock@v0.62.0/LICENSE:
+Contents of probable licence file $GOMODCACHE/github.com/!google!cloud!platform/opentelemetry-operations-go/internal/cloudmock@v0.63.0/LICENSE:
 
 
                                  Apache License
@@ -9802,11 +9802,11 @@ Contents of probable licence file $GOMODCACHE/github.com/!google!cloud!platform/
 
 --------------------------------------------------------------------------------
 Module  : github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapping
-Version : v0.62.0
-Time    : 2026-09-10T18:52:40Z
+Version : v0.63.0
+Time    : 2026-11-17T16:22:28Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/!google!cloud!platform/opentelemetry-operations-go/internal/resourcemapping@v0.62.0/LICENSE:
+Contents of probable licence file $GOMODCACHE/github.com/!google!cloud!platform/opentelemetry-operations-go/internal/resourcemapping@v0.63.0/LICENSE:
 
 
                                  Apache License
@@ -10974,11 +10974,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream
-Version : v1.7.27
-Time    : 2026-11-10T19:15:21Z
+Version : v1.7.29
+Time    : 2026-11-27T19:17:08Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream@v1.7.27/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream@v1.7.29/LICENSE.txt:
 
 
                                  Apache License
@@ -11186,11 +11186,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/aws/p
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/internal/configsources
-Version : v1.5.12
-Time    : 2026-11-10T19:15:21Z
+Version : v1.5.15
+Time    : 2026-12-01T02:33:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/internal/configsources@v1.5.12/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/internal/configsources@v1.5.15/LICENSE.txt:
 
 
                                  Apache License
@@ -11398,11 +11398,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/inter
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/internal/endpoints/v2
-Version : v2.8.12
-Time    : 2026-11-10T19:15:21Z
+Version : v2.8.15
+Time    : 2026-12-01T02:33:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/internal/endpoints/v2@v2.8.12/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/internal/endpoints/v2@v2.8.15/LICENSE.txt:
 
 
                                  Apache License
@@ -11610,11 +11610,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/inter
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/internal/v4a
-Version : v1.5.12
-Time    : 2026-11-10T19:15:21Z
+Version : v1.5.15
+Time    : 2026-12-01T02:33:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/internal/v4a@v1.5.12/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/internal/v4a@v1.5.15/LICENSE.txt:
 
 
                                  Apache License
@@ -11822,11 +11822,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/inter
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding
-Version : v1.13.25
-Time    : 2026-11-10T19:15:21Z
+Version : v1.13.27
+Time    : 2026-11-27T19:17:08Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding@v1.13.25/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding@v1.13.27/LICENSE.txt:
 
 
                                  Apache License
@@ -12034,11 +12034,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/servi
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/service/internal/checksum
-Version : v1.11.13
-Time    : 2026-11-10T19:15:21Z
+Version : v1.11.16
+Time    : 2026-12-01T02:33:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/internal/checksum@v1.11.13/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/internal/checksum@v1.11.16/LICENSE.txt:
 
 
                                  Apache License
@@ -12246,11 +12246,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/servi
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/service/internal/presigned-url
-Version : v1.14.12
-Time    : 2026-11-10T19:15:21Z
+Version : v1.14.15
+Time    : 2026-12-01T02:33:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/internal/presigned-url@v1.14.12/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/internal/presigned-url@v1.14.15/LICENSE.txt:
 
 
                                  Apache License
@@ -12458,11 +12458,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/servi
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/service/internal/s3shared
-Version : v1.20.12
-Time    : 2026-11-10T19:15:21Z
+Version : v1.20.15
+Time    : 2026-12-01T02:33:54Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/internal/s3shared@v1.20.12/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/service/internal/s3shared@v1.20.15/LICENSE.txt:
 
 
                                  Apache License
@@ -12670,11 +12670,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/servi
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/smithy-go
-Version : v1.28.9
-Time    : 2026-11-09T22:51:13Z
+Version : v1.28.11
+Time    : 2026-11-27T13:28:55Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/smithy-go@v1.28.9/LICENSE:
+Contents of probable licence file $GOMODCACHE/github.com/aws/smithy-go@v1.28.11/LICENSE:
 
 
                                  Apache License
@@ -33172,11 +33172,11 @@ Contents of probable licence file $GOMODCACHE/google.golang.org/genproto@v0.0.0-
 
 --------------------------------------------------------------------------------
 Module  : google.golang.org/genproto/googleapis/api
-Version : v0.0.0-20261110000943-09e21b237f2c
-Time    : 2026-11-10T00:09:43Z
+Version : v0.0.0-20261118221215-c8830f628b3f
+Time    : 2026-11-18T22:12:15Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/google.golang.org/genproto/googleapis/api@v0.0.0-20261110000943-09e21b237f2c/LICENSE:
+Contents of probable licence file $GOMODCACHE/google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f/LICENSE:
 
 
                                  Apache License
@@ -35527,11 +35527,11 @@ Contents of probable licence file $GOMODCACHE/k8s.io/kube-openapi@v0.0.0-2026072
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/streaming
-Version : v0.37.2
-Time    : 2026-08-09T03:36:46Z
+Version : v0.37.3
+Time    : 2026-10-29T14:09:17Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/streaming@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/streaming@v0.37.3/LICENSE:
 
 
                                  Apache License

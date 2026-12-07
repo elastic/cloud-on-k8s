@@ -131,6 +131,15 @@ func (li LicensingInfo) ReportAsMetrics() {
 	metrics.LicensingFleetServerMemoryGauge.With(labels).Set(li.appUsage[fleetServerKey].inGiB())
 	metrics.LicensingTotalERUGauge.With(labels).Set(float64(li.EnterpriseResourceUnits))
 
+	// The expiry date is only set when the operator runs with a valid Enterprise or trial license.
+	enterpriseEnabled := 0.0
+	metrics.LicensingExpiryTimestampGauge.Reset()
+	if li.EckLicenseExpiryDate != nil {
+		enterpriseEnabled = 1
+		metrics.LicensingExpiryTimestampGauge.With(labels).Set(float64(li.EckLicenseExpiryDate.Unix()))
+	}
+	metrics.LicensingEnterpriseEnabledGauge.WithLabelValues().Set(enterpriseEnabled)
+
 	if li.MaxEnterpriseResourceUnits > 0 {
 		metrics.LicensingMaxERUGauge.With(labels).Set(float64(li.MaxEnterpriseResourceUnits))
 	}

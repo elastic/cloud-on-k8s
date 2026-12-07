@@ -7,8 +7,8 @@ toolchain go1.27.4
 require (
 	github.com/golangci/plugin-module-register v0.1.2
 	golang.org/x/tools v0.53.0
-	k8s.io/api v0.37.2
-	k8s.io/apimachinery v0.37.2
+	k8s.io/api v0.37.3
+	k8s.io/apimachinery v0.37.3
 	sigs.k8s.io/controller-runtime v0.25.3
 )
 
