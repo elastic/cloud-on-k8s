@@ -16,6 +16,7 @@ import (
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	lsv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/logstash/v1alpha1"
+	stackmon "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	volumevalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume/validations"
 	lsvolume "github.com/elastic/cloud-on-k8s/v3/pkg/controller/logstash/volume"
@@ -53,6 +54,7 @@ func validations() []validation {
 		checkSingleConfigSource,
 		checkESRefsNamed,
 		checkAssociations,
+		checkMonitoringConfigs,
 		checkConsistentESRefAuthentication,
 		checkSinglePipelineSource,
 		checkPipelinesRefSource,
@@ -97,6 +99,10 @@ func checkAssociations(l *lsv1alpha1.Logstash) field.ErrorList {
 	err2 := commonv1.CheckAssociationRefs(monitoringPath.Child("logs"), l.GetMonitoringLogsRefs()...)
 	err3 := commonv1.CheckElasticsearchSelectorRefs(field.NewPath("spec").Child("elasticsearchRefs"), l.ElasticsearchRefs()...)
 	return append(append(err1, err2...), err3...)
+}
+
+func checkMonitoringConfigs(l *lsv1alpha1.Logstash) field.ErrorList {
+	return stackmon.ValidateConfigs(l.Spec.Monitoring, stackmon.LogstashModules)
 }
 
 func checkConsistentESRefAuthentication(l *lsv1alpha1.Logstash) field.ErrorList {
