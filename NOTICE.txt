@@ -774,11 +774,11 @@ Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2@v1.49
 
 --------------------------------------------------------------------------------
 Module  : github.com/aws/aws-sdk-go-v2/credentials
-Version : v1.21.7
-Time    : 2026-12-01T15:31:45Z
+Version : v1.21.8
+Time    : 2026-12-07T19:16:50Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/credentials@v1.21.7/LICENSE.txt:
+Contents of probable licence file $GOMODCACHE/github.com/aws/aws-sdk-go-v2/credentials@v1.21.8/LICENSE.txt:
 
 
                                  Apache License
@@ -3438,11 +3438,11 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 --------------------------------------------------------------------------------
 Module  : github.com/magiconair/properties
-Version : v1.18.13
-Time    : 2026-11-12T17:40:54Z
+Version : v1.19.0
+Time    : 2026-12-07T09:48:39Z
 Licence : BSD-2-Clause
 
-Contents of probable licence file $GOMODCACHE/github.com/magiconair/properties@v1.18.13/LICENSE.md:
+Contents of probable licence file $GOMODCACHE/github.com/magiconair/properties@v1.19.0/LICENSE.md:
 
 Copyright (c) 2013-2020, Frank Schroeder
 
