@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	toolsevents "k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -27,6 +29,7 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/comparison"
 	controllerscheme "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/scheme"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/label"
+	lslabels "github.com/elastic/cloud-on-k8s/v3/pkg/controller/logstash/labels"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
@@ -72,6 +75,7 @@ func withStorageReq(claim corev1.PersistentVolumeClaim, size string) corev1.Pers
 func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 	sset := appsv1.StatefulSet{
 		Namespace: "ns", Name: "sample-sset",
+		Labels: map[string]string{label.ClusterNameLabelName: "es"},
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:             new(int32(3)),
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{sampleClaim},
@@ -224,17 +228,22 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 				// should have the expected claims
 				wantUpdatedSset.Spec.VolumeClaimTemplates = tt.args.expectedSset.Spec.VolumeClaimTemplates
 
-				// test ssetsToRecreate along the way
+				// the annotation written by the operator must be accepted when parsed back
 				gvk, err := apiutil.GVKForObject(&retrievedES, clientgoscheme.Scheme)
-				if err != nil {
-					t.Fatal(err)
-				}
-				toRecreate, err := ssetsToRecreate(&retrievedES, gvk.Kind)
 				require.NoError(t, err)
-				require.Equal(t,
-					map[string]appsv1.StatefulSet{
-						"elasticsearch.k8s.elastic.co/recreate-" + tt.args.actualSset.Name: *wantUpdatedSset},
-					toRecreate)
+				annotation := "elasticsearch.k8s.elastic.co/recreate-" + tt.args.actualSset.Name
+				annotations, err := recreateAnnotations(&retrievedES, gvk.Kind)
+				require.NoError(t, err)
+				require.Len(t, annotations, 1)
+				ownership := StatefulSetOwnership{
+					OwnerNameLabel:            label.ClusterNameLabelName,
+					StatefulSetNameLabel:      label.StatefulSetNameLabelName,
+					StatefulSetNameInSelector: true,
+					IsOwnedName:               func(ssetName string) bool { return ssetName == sset.Name },
+				}
+				toRecreate, err := parseRecreation(&retrievedES, gvk.Kind, ownership, annotation, annotations[annotation])
+				require.NoError(t, err)
+				require.Equal(t, *wantUpdatedSset, toRecreate)
 			} else {
 				require.Empty(t, retrievedES.Annotations)
 			}
@@ -245,6 +254,7 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 func Test_handleVolumeExpansionLogstash(t *testing.T) {
 	sset := appsv1.StatefulSet{
 		Namespace: "ns", Name: "sample-sset",
+		Labels: map[string]string{lslabels.NameLabelName: "ls"},
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:             new(int32(3)),
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{sampleClaim},
@@ -395,17 +405,21 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 				// should have the expected claims
 				wantUpdatedSset.Spec.VolumeClaimTemplates = tt.args.expectedSset.Spec.VolumeClaimTemplates
 
-				// test ssetsToRecreate along the way
+				// the annotation written by the operator must be accepted when parsed back
 				gvk, err := apiutil.GVKForObject(&retrievedLS, clientgoscheme.Scheme)
-				if err != nil {
-					t.Fatal(err)
-				}
-				toRecreate, err := ssetsToRecreate(&retrievedLS, gvk.Kind)
 				require.NoError(t, err)
-				require.Equal(t,
-					map[string]appsv1.StatefulSet{
-						"logstash.k8s.elastic.co/recreate-" + tt.args.actualSset.Name: *wantUpdatedSset},
-					toRecreate)
+				annotation := "logstash.k8s.elastic.co/recreate-" + tt.args.actualSset.Name
+				annotations, err := recreateAnnotations(&retrievedLS, gvk.Kind)
+				require.NoError(t, err)
+				require.Len(t, annotations, 1)
+				ownership := StatefulSetOwnership{
+					OwnerNameLabel:       lslabels.NameLabelName,
+					StatefulSetNameLabel: lslabels.StatefulSetNameLabelName,
+					IsOwnedName:          func(ssetName string) bool { return ssetName == sset.Name },
+				}
+				toRecreate, err := parseRecreation(&retrievedLS, gvk.Kind, ownership, annotation, annotations[annotation])
+				require.NoError(t, err)
+				require.Equal(t, *wantUpdatedSset, toRecreate)
 			} else {
 				require.Empty(t, retrievedLS.Annotations)
 			}
@@ -471,19 +485,125 @@ func Test_recreateStatefulSets(t *testing.T) {
 		return es
 	}
 
-	sset1 := &appsv1.StatefulSet{Namespace: "ns", Name: "sset1", UID: "sset1-uid"}
-	sset1Bytes, _ := json.Marshal(sset1)
-	sset1JSON := string(sset1Bytes)
-	sset1DifferentUID := &appsv1.StatefulSet{Namespace: "ns", Name: "sset1", UID: "sset1-differentuid"}
+	invalidEvent := func(annotation, reason string) string {
+		return fmt.Sprintf("Warning Validation Removing invalid StatefulSet recreation annotation %s: %s", annotation, reason)
+	}
+	toJSON := func(sset *appsv1.StatefulSet) string {
+		b, err := json.Marshal(sset)
+		require.NoError(t, err)
+		return string(b)
+	}
+	controlledByES := func(sset *appsv1.StatefulSet) *appsv1.StatefulSet {
+		require.NoError(t, controllerutil.SetControllerReference(es(), sset, clientgoscheme.Scheme))
+		return sset
+	}
+
+	// in this test, StatefulSets of the ES resource are named sset*
+	ownership := StatefulSetOwnership{
+		OwnerNameLabel:            label.ClusterNameLabelName,
+		StatefulSetNameLabel:      label.StatefulSetNameLabelName,
+		StatefulSetNameInSelector: true,
+		IsOwnedName:               func(ssetName string) bool { return strings.HasPrefix(ssetName, "sset") },
+	}
+	esNameLabels := func() map[string]string { return map[string]string{label.ClusterNameLabelName: "es"} }
+
+	sset1 := controlledByES(&appsv1.StatefulSet{Namespace: "ns", Name: "sset1", UID: "sset1-uid", Labels: esNameLabels()})
+	sset1JSON := toJSON(sset1)
+	sset1DifferentUID := controlledByES(&appsv1.StatefulSet{Namespace: "ns", Name: "sset1", UID: "sset1-differentuid", Labels: esNameLabels()})
 	pod1 := &corev1.Pod{Namespace: "ns", Name: "sset1-0", Labels: map[string]string{
+		label.ClusterNameLabelName:     "es",
 		label.StatefulSetNameLabelName: sset1.Name,
 	}}
 	pod1WithOwnerRef := pod1.DeepCopy()
 	require.NoError(t, controllerutil.SetOwnerReference(es(), pod1WithOwnerRef, clientgoscheme.Scheme))
+	// Pod of another cluster in the namespace, whose StatefulSet has the same name
+	otherClusterPod := &corev1.Pod{Namespace: "ns", Name: "sset1-1", Labels: map[string]string{
+		label.ClusterNameLabelName:     "other-es",
+		label.StatefulSetNameLabelName: sset1.Name,
+	}}
 
-	sset2 := &appsv1.StatefulSet{Namespace: "ns", Name: "sset2", UID: "sset2-uid"}
-	sset2Bytes, _ := json.Marshal(sset2)
-	sset2JSON := string(sset2Bytes)
+	sset2 := controlledByES(&appsv1.StatefulSet{Namespace: "ns", Name: "sset2", UID: "sset2-uid", Labels: esNameLabels()})
+	sset2JSON := toJSON(sset2)
+
+	// sset1 once recreated
+	sset1Recreated := *controlledByES(&appsv1.StatefulSet{Namespace: "ns", Name: "sset1",
+		Labels: map[string]string{label.ClusterNameLabelName: "es", label.StatefulSetNameLabelName: "sset1"},
+		Spec: appsv1.StatefulSetSpec{Template: corev1.PodTemplateSpec{Labels: map[string]string{
+			label.ClusterNameLabelName:     "es",
+			label.StatefulSetNameLabelName: "sset1",
+		}}}})
+
+	// StatefulSet in the same namespace, labelled but not controlled by the ES resource
+	foreignSset := &appsv1.StatefulSet{Namespace: "ns", Name: "sset-foreign", UID: "foreign-uid", Labels: esNameLabels()}
+	foreignPod := &corev1.Pod{Namespace: "ns", Name: "sset-foreign-0", Labels: map[string]string{
+		label.StatefulSetNameLabelName: foreignSset.Name,
+	}}
+
+	// StatefulSet in the same namespace, with a non-controller owner reference to the ES resource
+	ownedNotControlledSset := &appsv1.StatefulSet{Namespace: "ns", Name: "sset-owned", UID: "owned-uid", Labels: esNameLabels()}
+	require.NoError(t, controllerutil.SetOwnerReference(es(), ownedNotControlledSset, clientgoscheme.Scheme))
+	ownedNotControlledPod := &corev1.Pod{Namespace: "ns", Name: "sset-owned-0", Labels: map[string]string{
+		label.ClusterNameLabelName:     "es",
+		label.StatefulSetNameLabelName: ownedNotControlledSset.Name,
+	}}
+
+	// StatefulSet in another namespace
+	otherNamespaceSset := &appsv1.StatefulSet{Namespace: "other-ns", Name: "other-sset", UID: "other-sset-uid"}
+	otherNamespacePod := &corev1.Pod{Namespace: "other-ns", Name: "other-sset-0", Labels: map[string]string{
+		label.StatefulSetNameLabelName: otherNamespaceSset.Name,
+	}}
+	otherNamespaceJSON := toJSON(&appsv1.StatefulSet{Namespace: "other-ns", Name: "sset1", Labels: esNameLabels()})
+	otherNamespaceSsetJSON := toJSON(otherNamespaceSset)
+	foreignSsetJSON := toJSON(foreignSset)
+	ownedNotControlledSsetJSON := toJSON(ownedNotControlledSset)
+	mismatchedNameJSON := toJSON(&appsv1.StatefulSet{Namespace: "ns", Name: "sset2", Labels: esNameLabels()})
+	outsideNamingSchemeJSON := toJSON(&appsv1.StatefulSet{Namespace: "ns", Name: "other", Labels: esNameLabels()})
+	otherOwnerLabelJSON := toJSON(&appsv1.StatefulSet{Namespace: "ns", Name: "sset1",
+		Labels: map[string]string{label.ClusterNameLabelName: "other-es"}})
+	// selector and labels matching Pods of another cluster and another StatefulSet
+	otherSsetLabels := func() map[string]string {
+		return map[string]string{"app": "other", label.StatefulSetNameLabelName: "other-es-es-default"}
+	}
+	otherESExpression := metav1.LabelSelectorRequirement{
+		Key: label.ClusterNameLabelName, Operator: metav1.LabelSelectorOpIn, Values: []string{"es", "other-es"},
+	}
+	unrestrictedSelectorJSON := toJSON(&appsv1.StatefulSet{Namespace: "ns", Name: "sset1",
+		Labels: map[string]string{label.ClusterNameLabelName: "es", label.StatefulSetNameLabelName: "other-es-es-default"},
+		Spec: appsv1.StatefulSetSpec{
+			Selector: &metav1.LabelSelector{
+				MatchLabels:      otherSsetLabels(),
+				MatchExpressions: []metav1.LabelSelectorRequirement{otherESExpression},
+			},
+			Template: corev1.PodTemplateSpec{Labels: otherSsetLabels()},
+		}})
+	sset1LabelsWithOther := func() map[string]string {
+		return map[string]string{"app": "other", label.ClusterNameLabelName: "es", label.StatefulSetNameLabelName: "sset1"}
+	}
+	sset1RecreatedFromUnrestrictedSelector := *controlledByES(&appsv1.StatefulSet{Namespace: "ns", Name: "sset1",
+		Labels: map[string]string{label.ClusterNameLabelName: "es", label.StatefulSetNameLabelName: "sset1"},
+		Spec: appsv1.StatefulSetSpec{
+			Selector: &metav1.LabelSelector{
+				MatchLabels:      sset1LabelsWithOther(),
+				MatchExpressions: []metav1.LabelSelectorRequirement{otherESExpression},
+			},
+			Template: corev1.PodTemplateSpec{Labels: sset1LabelsWithOther()},
+		}})
+	// selector and Pod template with the owner name label of another resource
+	otherESLabels := func() map[string]string { return map[string]string{label.ClusterNameLabelName: "other-es"} }
+	otherOwnerSelectorJSON := toJSON(&appsv1.StatefulSet{Namespace: "ns", Name: "sset1", Labels: esNameLabels(),
+		Spec: appsv1.StatefulSetSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: otherESLabels()},
+			Template: corev1.PodTemplateSpec{Labels: otherESLabels()},
+		}})
+	sset1RecreatedWithSelector := sset1Recreated.DeepCopy()
+	sset1RecreatedWithSelector.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{
+		label.ClusterNameLabelName: "es", label.StatefulSetNameLabelName: "sset1",
+	}}
+	malformedJSON := "{not a StatefulSet"
+	otherOwnerRefsJSON := toJSON(&appsv1.StatefulSet{Namespace: "ns", Name: "sset1", Labels: esNameLabels(),
+		OwnerReferences: []metav1.OwnerReference{
+			{APIVersion: "v1", Kind: "ConfigMap", Name: "other", UID: "other-uid", Controller: new(true)},
+		}})
 
 	type args struct {
 		runtimeObjs []client.Object
@@ -496,12 +616,14 @@ func Test_recreateStatefulSets(t *testing.T) {
 		wantSsets       []appsv1.StatefulSet
 		wantPods        []corev1.Pod
 		wantRecreations int
+		wantEvents      []string
 	}{
 		{
 			name:            "no annotation: nothing to do",
 			runtimeObjs:     []client.Object{sset1, pod1},
 			es:              *es(),
 			wantES:          *es(),
+			wantSsets:       []appsv1.StatefulSet{*sset1},
 			wantPods:        []corev1.Pod{*pod1},
 			wantRecreations: 0,
 		},
@@ -515,12 +637,21 @@ func Test_recreateStatefulSets(t *testing.T) {
 			wantRecreations: 1,
 		},
 		{
+			name:            "StatefulSet to delete: Pods of another resource with the same StatefulSet name untouched",
+			runtimeObjs:     []client.Object{sset1, pod1, otherClusterPod},
+			es:              *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", sset1JSON),
+			wantES:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", sset1JSON),
+			wantSsets:       nil,
+			wantPods:        []corev1.Pod{*pod1WithOwnerRef, *otherClusterPod},
+			wantRecreations: 1,
+		},
+		{
 			name:        "StatefulSet to create",
 			runtimeObjs: []client.Object{pod1}, // sset doesn't exist
 			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", sset1JSON),
 			wantES:      *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", sset1JSON),
 			// created, no UUID due to how the fake client creates objects
-			wantSsets:       []appsv1.StatefulSet{{Namespace: "ns", Name: "sset1"}},
+			wantSsets:       []appsv1.StatefulSet{sset1Recreated},
 			wantPods:        []corev1.Pod{*pod1}, // unmodified
 			wantRecreations: 1,
 		},
@@ -543,7 +674,7 @@ func Test_recreateStatefulSets(t *testing.T) {
 				"elasticsearch.k8s.elastic.co/recreate-sset1", sset1JSON),
 				"elasticsearch.k8s.elastic.co/recreate-sset2", sset2JSON),
 			wantSsets:       nil,
-			wantPods:        []corev1.Pod{*pod1WithOwnerRef}, // ownerRef removed
+			wantPods:        []corev1.Pod{*pod1WithOwnerRef}, // owner ref set to the ES resource
 			wantRecreations: 2,
 		},
 		{
@@ -554,9 +685,146 @@ func Test_recreateStatefulSets(t *testing.T) {
 				"another-annotation-key", sset2JSON),
 			// sset annotation removed, other annotation preserved
 			wantES:          *withAnnotation(es(), "another-annotation-key", sset2JSON),
-			wantSsets:       nil,
+			wantSsets:       []appsv1.StatefulSet{*sset1DifferentUID},
 			wantPods:        []corev1.Pod{*pod1},
 			wantRecreations: 0,
+		},
+		{
+			name:        "StatefulSet in another namespace: annotation removed, nothing created",
+			runtimeObjs: []client.Object{pod1},
+			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", otherNamespaceJSON),
+			wantES:      *es(),
+			wantPods:    []corev1.Pod{*pod1},
+			wantEvents: []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-sset1",
+				`StatefulSet namespace does not match the namespace "ns" of the resource`)},
+		},
+		{
+			name:        "existing StatefulSet in another namespace: annotation removed, StatefulSet and Pods untouched",
+			runtimeObjs: []client.Object{otherNamespaceSset, otherNamespacePod},
+			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-other-sset", otherNamespaceSsetJSON),
+			wantES:      *es(),
+			wantSsets:   []appsv1.StatefulSet{*otherNamespaceSset},
+			wantPods:    []corev1.Pod{*otherNamespacePod},
+			wantEvents: []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-other-sset",
+				`StatefulSet namespace does not match the namespace "ns" of the resource`)},
+		},
+		{
+			name:        "existing StatefulSet not controlled by the resource: annotation removed, StatefulSet and Pods untouched",
+			runtimeObjs: []client.Object{foreignSset, foreignPod},
+			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset-foreign", foreignSsetJSON),
+			wantES:      *es(),
+			wantSsets:   []appsv1.StatefulSet{*foreignSset},
+			wantPods:    []corev1.Pod{*foreignPod},
+			wantEvents: []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-sset-foreign",
+				`StatefulSet "sset-foreign" is not controlled by the resource`)},
+		},
+		{
+			name:        "existing StatefulSet with a non-controller owner reference to the resource: annotation removed, StatefulSet and Pods untouched",
+			runtimeObjs: []client.Object{ownedNotControlledSset, ownedNotControlledPod},
+			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset-owned", ownedNotControlledSsetJSON),
+			wantES:      *es(),
+			wantSsets:   []appsv1.StatefulSet{*ownedNotControlledSset},
+			wantPods:    []corev1.Pod{*ownedNotControlledPod},
+			wantEvents: []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-sset-owned",
+				`StatefulSet "sset-owned" is not controlled by the resource`)},
+		},
+		{
+			name:        "StatefulSet name not matching the annotation key: annotation removed, nothing created",
+			runtimeObjs: []client.Object{pod1},
+			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", mismatchedNameJSON),
+			wantES:      *es(),
+			wantPods:    []corev1.Pod{*pod1},
+			wantEvents: []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-sset1",
+				"StatefulSet name does not match the annotation key")},
+		},
+		{
+			name:        "StatefulSet name not following the naming scheme of the resource: annotation removed, nothing created",
+			runtimeObjs: []client.Object{pod1},
+			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-other", outsideNamingSchemeJSON),
+			wantES:      *es(),
+			wantPods:    []corev1.Pod{*pod1},
+			wantEvents: []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-other",
+				"StatefulSet name does not follow the naming scheme of the resource")},
+		},
+		{
+			name:        "annotation key without StatefulSet name: annotation removed, nothing created",
+			runtimeObjs: []client.Object{pod1},
+			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-", toJSON(&appsv1.StatefulSet{Namespace: "ns"})),
+			wantES:      *es(),
+			wantPods:    []corev1.Pod{*pod1},
+			wantEvents:  []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-", "annotation key has no StatefulSet name")},
+		},
+		{
+			name:        "malformed annotation: annotation removed, nothing created",
+			runtimeObjs: []client.Object{pod1},
+			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", malformedJSON),
+			wantES:      *es(),
+			wantPods:    []corev1.Pod{*pod1},
+			wantEvents: []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-sset1",
+				"annotation value is not a valid StatefulSet")},
+		},
+		{
+			name:        "StatefulSet labelled with another resource name: annotation removed, nothing created",
+			runtimeObjs: []client.Object{pod1},
+			es:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", otherOwnerLabelJSON),
+			wantES:      *es(),
+			wantPods:    []corev1.Pod{*pod1},
+			wantEvents: []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-sset1",
+				"StatefulSet label elasticsearch.k8s.elastic.co/cluster-name does not match the name of the resource")},
+		},
+		{
+			name:            "selector and Pod template labels are restricted to the resource and the StatefulSet",
+			runtimeObjs:     []client.Object{pod1},
+			es:              *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", unrestrictedSelectorJSON),
+			wantES:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", unrestrictedSelectorJSON),
+			wantSsets:       []appsv1.StatefulSet{sset1RecreatedFromUnrestrictedSelector},
+			wantPods:        []corev1.Pod{*pod1},
+			wantRecreations: 1,
+		},
+		{
+			name:            "owner name label of another resource in the selector and Pod template is replaced",
+			runtimeObjs:     []client.Object{pod1},
+			es:              *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", otherOwnerSelectorJSON),
+			wantES:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", otherOwnerSelectorJSON),
+			wantSsets:       []appsv1.StatefulSet{*sset1RecreatedWithSelector},
+			wantPods:        []corev1.Pod{*pod1},
+			wantRecreations: 1,
+		},
+		{
+			name:        "invalid annotation does not prevent valid ones from being handled",
+			runtimeObjs: []client.Object{pod1},
+			es: *withAnnotation(withAnnotation(es(),
+				"elasticsearch.k8s.elastic.co/recreate-sset1", sset1JSON),
+				"elasticsearch.k8s.elastic.co/recreate-x", otherNamespaceJSON),
+			wantES:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", sset1JSON),
+			wantSsets:       []appsv1.StatefulSet{sset1Recreated},
+			wantPods:        []corev1.Pod{*pod1},
+			wantRecreations: 1,
+			wantEvents: []string{invalidEvent("elasticsearch.k8s.elastic.co/recreate-x",
+				`StatefulSet namespace does not match the namespace "ns" of the resource`)},
+		},
+		{
+			name:        "multiple invalid annotations: all removed, one event each",
+			runtimeObjs: []client.Object{pod1},
+			es: *withAnnotation(withAnnotation(es(),
+				"elasticsearch.k8s.elastic.co/recreate-sset1", malformedJSON),
+				"elasticsearch.k8s.elastic.co/recreate-x", otherNamespaceJSON),
+			wantES:   *es(),
+			wantPods: []corev1.Pod{*pod1},
+			wantEvents: []string{
+				invalidEvent("elasticsearch.k8s.elastic.co/recreate-sset1", "annotation value is not a valid StatefulSet"),
+				invalidEvent("elasticsearch.k8s.elastic.co/recreate-x",
+					`StatefulSet namespace does not match the namespace "ns" of the resource`),
+			},
+		},
+		{
+			name:            "owner references from the annotation are replaced by the resource controller reference",
+			runtimeObjs:     []client.Object{pod1},
+			es:              *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", otherOwnerRefsJSON),
+			wantES:          *withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-sset1", otherOwnerRefsJSON),
+			wantSsets:       []appsv1.StatefulSet{sset1Recreated},
+			wantPods:        []corev1.Pod{*pod1},
+			wantRecreations: 1,
 		},
 	}
 	for _, tt := range tests {
@@ -564,9 +832,16 @@ func Test_recreateStatefulSets(t *testing.T) {
 			es := tt.args.es
 			k8sClient := k8s.NewFakeClient(append(tt.args.runtimeObjs, &es)...)
 
-			got, err := RecreateStatefulSets(context.Background(), k8sClient, &es)
+			recorder := toolsevents.NewFakeRecorder(10)
+
+			got, err := RecreateStatefulSets(context.Background(), k8sClient, recorder, &es, ownership)
 			require.NoError(t, err)
 			require.Equal(t, tt.wantRecreations, got)
+			events := make([]string, 0, len(recorder.Events))
+			for len(recorder.Events) > 0 {
+				events = append(events, <-recorder.Events)
+			}
+			require.ElementsMatch(t, tt.wantEvents, events)
 
 			var retrievedES esv1.Elasticsearch
 			err = k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&es), &retrievedES)
@@ -576,6 +851,7 @@ func Test_recreateStatefulSets(t *testing.T) {
 			var retrievedSsets appsv1.StatefulSetList
 			err = k8sClient.List(context.Background(), &retrievedSsets)
 			require.NoError(t, err)
+			require.Len(t, retrievedSsets.Items, len(tt.wantSsets))
 			for i := range tt.wantSsets {
 				comparison.RequireEqual(t, &tt.wantSsets[i], &retrievedSsets.Items[i])
 			}
@@ -583,6 +859,7 @@ func Test_recreateStatefulSets(t *testing.T) {
 			var retrievedPods corev1.PodList
 			err = k8sClient.List(context.Background(), &retrievedPods)
 			require.NoError(t, err)
+			require.Len(t, retrievedPods.Items, len(tt.wantPods))
 			for i := range tt.wantPods {
 				comparison.RequireEqual(t, &tt.wantPods[i], &retrievedPods.Items[i])
 			}
@@ -594,11 +871,23 @@ var (
 	sampleEs = esv1.Elasticsearch{Namespace: "ns", Name: "es", UID: "es-uid", Kind: esv1.Kind}
 	sset1    = appsv1.StatefulSet{Namespace: "ns", Name: "sset1", UID: "sset1-uid"}
 	pod1     = corev1.Pod{Namespace: "ns", Name: "sset1-0", Labels: map[string]string{
+		label.ClusterNameLabelName:     sampleEs.Name,
 		label.StatefulSetNameLabelName: sset1.Name,
 	}}
 	pod2 = corev1.Pod{Namespace: "ns", Name: "sset1-1", Labels: map[string]string{
+		label.ClusterNameLabelName:     sampleEs.Name,
 		label.StatefulSetNameLabelName: sset1.Name,
 	}}
+	// Pod of another cluster in the namespace, whose StatefulSet has the same name
+	otherClusterPod = corev1.Pod{Namespace: "ns", Name: "sset1-2", Labels: map[string]string{
+		label.ClusterNameLabelName:     "other-es",
+		label.StatefulSetNameLabelName: sset1.Name,
+	}}
+	sampleOwnership = StatefulSetOwnership{
+		OwnerNameLabel:            label.ClusterNameLabelName,
+		StatefulSetNameLabel:      label.StatefulSetNameLabelName,
+		StatefulSetNameInSelector: true,
+	}
 	pod1WithOwnerRef = *pod1.DeepCopy()
 	pod2WithOwnerRef = *pod2.DeepCopy()
 )
@@ -634,6 +923,15 @@ func Test_updatePodOwners(t *testing.T) {
 			wantPods: []corev1.Pod{pod1WithOwnerRef, pod2WithOwnerRef},
 		},
 		{
+			name: "Pods of another resource with the same StatefulSet name: untouched",
+			args: args{
+				k8sClient:   k8s.NewFakeClient(&pod1, &otherClusterPod),
+				es:          sampleEs,
+				statefulSet: sset1,
+			},
+			wantPods: []corev1.Pod{pod1WithOwnerRef, otherClusterPod},
+		},
+		{
 			name: "owner ref already set: the function is idempotent",
 			args: args{
 				k8sClient:   k8s.NewFakeClient(&pod1WithOwnerRef, &pod2WithOwnerRef),
@@ -664,12 +962,13 @@ func Test_updatePodOwners(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			es := tt.args.es
-			err := updatePodOwners(context.Background(), tt.args.k8sClient, &es, es.Kind, tt.args.statefulSet)
+			err := updatePodOwners(context.Background(), tt.args.k8sClient, &es, sampleOwnership, tt.args.statefulSet)
 			require.NoError(t, err)
 
 			var retrievedPods corev1.PodList
 			err = tt.args.k8sClient.List(context.Background(), &retrievedPods)
 			require.NoError(t, err)
+			require.Len(t, retrievedPods.Items, len(tt.wantPods))
 			for i := range tt.wantPods {
 				comparison.RequireEqual(t, &tt.wantPods[i], &retrievedPods.Items[i])
 			}
@@ -702,6 +1001,15 @@ func Test_removePodOwner(t *testing.T) {
 				statefulSet: sset1,
 			},
 			wantPods: []corev1.Pod{pod1, pod2},
+		},
+		{
+			name: "Pods of another resource with the same StatefulSet name: untouched",
+			args: args{
+				k8sClient:   k8s.NewFakeClient(&pod1WithOwnerRef, withOwnerRef(otherClusterPod, pod1WithOwnerRef.OwnerReferences[0])),
+				es:          sampleEs,
+				statefulSet: sset1,
+			},
+			wantPods: []corev1.Pod{pod1, *withOwnerRef(otherClusterPod, pod1WithOwnerRef.OwnerReferences[0])},
 		},
 		{
 			name: "owner refs already removed: function is idempotent",
@@ -751,12 +1059,13 @@ func Test_removePodOwner(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			es := tt.args.es
-			err := removePodOwner(context.Background(), tt.args.k8sClient, &es, es.Kind, tt.args.statefulSet)
+			err := removePodOwner(context.Background(), tt.args.k8sClient, &es, es.Kind, sampleOwnership, tt.args.statefulSet)
 			require.NoError(t, err)
 
 			var retrievedPods corev1.PodList
 			err = tt.args.k8sClient.List(context.Background(), &retrievedPods)
 			require.NoError(t, err)
+			require.Len(t, retrievedPods.Items, len(tt.wantPods))
 			for i := range tt.wantPods {
 				comparison.RequireEqual(t, &tt.wantPods[i], &retrievedPods.Items[i])
 			}

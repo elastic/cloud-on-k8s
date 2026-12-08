@@ -6,6 +6,7 @@ package volume
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -14,10 +15,16 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	toolsevents "k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	logstashv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/logstash/v1alpha1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/comparison"
+	controllerscheme "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/scheme"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/logstash/labels"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
@@ -199,6 +206,122 @@ func Test_handleVolumeExpansion(t *testing.T) {
 				wantUpdatedSset.Spec.VolumeClaimTemplates = tt.args.expectedSset.Spec.VolumeClaimTemplates
 			} else {
 				require.Empty(t, retrievedLS.Annotations)
+			}
+		})
+	}
+}
+
+func Test_RecreateStatefulSets(t *testing.T) {
+	controllerscheme.SetupScheme()
+	ls := func() *logstashv1alpha1.Logstash {
+		return &logstashv1alpha1.Logstash{Namespace: "ns", Name: "ls", UID: "ls-uid", Kind: logstashv1alpha1.Kind}
+	}
+	withAnnotation := func(ls *logstashv1alpha1.Logstash, key, value string) *logstashv1alpha1.Logstash {
+		ls.Annotations = map[string]string{key: value}
+		return ls
+	}
+	toJSON := func(sset appsv1.StatefulSet) string {
+		b, err := json.Marshal(sset)
+		require.NoError(t, err)
+		return string(b)
+	}
+	lsLabels := func() map[string]string { return map[string]string{labels.NameLabelName: "ls"} }
+
+	recreated := appsv1.StatefulSet{Namespace: "ns", Name: "ls-ls", Labels: lsLabels(),
+		Spec: appsv1.StatefulSetSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: lsLabels()},
+			Template: corev1.PodTemplateSpec{Labels: map[string]string{
+				labels.NameLabelName:            "ls",
+				labels.StatefulSetNameLabelName: "ls-ls",
+			}},
+		}}
+	require.NoError(t, controllerutil.SetControllerReference(ls(), &recreated, clientgoscheme.Scheme))
+
+	// StatefulSet with the labels set by the operator
+	ssetOf := func(owner *logstashv1alpha1.Logstash) appsv1.StatefulSet {
+		return appsv1.StatefulSet{Namespace: "ns", Name: "ls-ls", Labels: labels.NewLabels(*owner),
+			Spec: appsv1.StatefulSetSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: owner.GetIdentityLabels()},
+				Template: corev1.PodTemplateSpec{Labels: owner.GetPodIdentityLabels()},
+			}}
+	}
+	// recreated with the same labels
+	recreatedUnchanged := ssetOf(ls())
+	require.NoError(t, controllerutil.SetControllerReference(ls(), &recreatedUnchanged, clientgoscheme.Scheme))
+	otherLS := &logstashv1alpha1.Logstash{Namespace: "ns", Name: "other"}
+
+	tests := []struct {
+		name            string
+		ls              *logstashv1alpha1.Logstash
+		wantLS          *logstashv1alpha1.Logstash
+		wantSsets       []appsv1.StatefulSet
+		wantRecreations int
+		wantEvents      []string
+	}{
+		{
+			name: "StatefulSet of the Logstash resource with an empty selector: Logstash labels added",
+			ls: withAnnotation(ls(), "logstash.k8s.elastic.co/recreate-ls-ls", toJSON(appsv1.StatefulSet{
+				Namespace: "ns", Name: "ls-ls", Labels: lsLabels(),
+				Spec: appsv1.StatefulSetSpec{Selector: &metav1.LabelSelector{}},
+			})),
+			wantLS: withAnnotation(ls(), "logstash.k8s.elastic.co/recreate-ls-ls", toJSON(appsv1.StatefulSet{
+				Namespace: "ns", Name: "ls-ls", Labels: lsLabels(),
+				Spec: appsv1.StatefulSetSpec{Selector: &metav1.LabelSelector{}},
+			})),
+			wantSsets:       []appsv1.StatefulSet{recreated},
+			wantRecreations: 1,
+		},
+		{
+			name:            "StatefulSet of the Logstash resource with the operator labels: recreated unchanged",
+			ls:              withAnnotation(ls(), "logstash.k8s.elastic.co/recreate-ls-ls", toJSON(ssetOf(ls()))),
+			wantLS:          withAnnotation(ls(), "logstash.k8s.elastic.co/recreate-ls-ls", toJSON(ssetOf(ls()))),
+			wantSsets:       []appsv1.StatefulSet{recreatedUnchanged},
+			wantRecreations: 1,
+		},
+		{
+			name:   "StatefulSet labelled with another Logstash resource: annotation removed, nothing created",
+			ls:     withAnnotation(ls(), "logstash.k8s.elastic.co/recreate-ls-ls", toJSON(ssetOf(otherLS))),
+			wantLS: ls(),
+			wantEvents: []string{"Warning Validation Removing invalid StatefulSet recreation annotation " +
+				"logstash.k8s.elastic.co/recreate-ls-ls: StatefulSet label logstash.k8s.elastic.co/name does not match the name of the resource"},
+		},
+		{
+			name: "StatefulSet name other than the Logstash StatefulSet: annotation removed, nothing created",
+			ls: withAnnotation(ls(), "logstash.k8s.elastic.co/recreate-other-ls", toJSON(appsv1.StatefulSet{
+				Namespace: "ns", Name: "other-ls", Labels: lsLabels(),
+			})),
+			wantLS: ls(),
+			wantEvents: []string{"Warning Validation Removing invalid StatefulSet recreation annotation " +
+				"logstash.k8s.elastic.co/recreate-other-ls: StatefulSet name does not follow the naming scheme of the resource"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			k8sClient := k8s.NewFakeClient(tt.ls)
+			recorder := toolsevents.NewFakeRecorder(10)
+
+			ls := tt.ls.DeepCopy()
+			got, err := RecreateStatefulSets(t.Context(), k8sClient, recorder, ls)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantRecreations, got)
+			events := make([]string, 0, len(recorder.Events))
+			for len(recorder.Events) > 0 {
+				events = append(events, <-recorder.Events)
+			}
+			require.ElementsMatch(t, tt.wantEvents, events)
+
+			var retrievedLS logstashv1alpha1.Logstash
+			require.NoError(t, k8sClient.Get(t.Context(), k8s.ExtractNamespacedName(tt.ls), &retrievedLS))
+			comparison.RequireEqual(t, tt.wantLS, &retrievedLS)
+			// the resource passed in is updated, so that later patches in the reconciliation do not conflict
+			require.Equal(t, retrievedLS.ResourceVersion, ls.ResourceVersion)
+			require.Equal(t, retrievedLS.Annotations, ls.Annotations)
+
+			var retrievedSsets appsv1.StatefulSetList
+			require.NoError(t, k8sClient.List(t.Context(), &retrievedSsets))
+			require.Len(t, retrievedSsets.Items, len(tt.wantSsets))
+			for i := range tt.wantSsets {
+				comparison.RequireEqual(t, &tt.wantSsets[i], &retrievedSsets.Items[i])
 			}
 		})
 	}

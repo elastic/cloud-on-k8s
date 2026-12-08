@@ -71,7 +71,7 @@ func reconcileStatefulSet(params Params, podTemplate corev1.PodTemplateSpec) (*r
 	// Volume expansion is skipped while paused: spec changes (including PVC resizes) are held
 	// until orchestration resumes.
 	if !common.IsOrchestrationPaused(&params.Logstash) {
-		recreations, err := volume.RecreateStatefulSets(params.Context, params.Client, params.Logstash)
+		recreations, err := volume.RecreateStatefulSets(params.Context, params.Client, params.Recorder(), &params.Logstash)
 		switch {
 		case apierrors.IsConflict(err):
 			ulog.FromContext(params.Context).V(1).Info("Conflict while recreating stateful set, requeueing", "message", err)
