@@ -1147,6 +1147,29 @@ func Test_sanitizeClusterStateDir(t *testing.T) {
 	require.NoError(t, sanitizeClusterStateDir(dir))
 }
 
+func Test_removeManualCredentialsState(t *testing.T) {
+	dir := t.TempDir()
+	ccoctlName := filepath.Join(dir, ocpCCOCTLNameFilename)
+	credReqsDir := filepath.Join(dir, ocpCredReqsDirName)
+	logFile := filepath.Join(dir, ".openshift_install.log")
+
+	require.NoError(t, os.WriteFile(ccoctlName, []byte("example-dev-cl-ab12c"), 0o600))
+	require.NoError(t, os.MkdirAll(credReqsDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(credReqsDir, "0000_credreq.yaml"), []byte("kind: CredentialsRequest"), 0o600))
+	require.NoError(t, os.WriteFile(logFile, []byte("log"), 0o600))
+
+	require.NoError(t, removeManualCredentialsState(dir))
+	require.False(t, fileExists(ccoctlName))
+	require.False(t, fileExists(credReqsDir))
+	require.True(t, fileExists(logFile))
+
+	d := &OCPDriver{runtimeState: runtimeState{ClusterStateDir: dir}}
+	require.NoError(t, d.checkNoExistingManualCredentials())
+
+	// Idempotent when entries are already absent.
+	require.NoError(t, removeManualCredentialsState(dir))
+}
+
 func Test_checkCCOCTLDeleteOutput(t *testing.T) {
 	tests := []struct {
 		name      string

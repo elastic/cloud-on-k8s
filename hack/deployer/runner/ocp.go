@@ -375,6 +375,9 @@ func (d *OCPDriver) delete() error {
 
 	// No need to check whether this `rm` command succeeds
 	_ = d.gcloudCommand("gcloud storage rm -r gs://{{.OCPStateBucket}}/{{.ClusterName}}").AsTemplate(d.bucketParams()).WithoutStreaming().Run()
+	if err := removeManualCredentialsState(d.runtimeState.ClusterStateDir); err != nil {
+		return err
+	}
 	d.runtimeState.SafeToDeleteWorkdir = true
 	// Only remove kubeconfig when it was merged by this deployer (normal create/delete flow).
 	// During cleanup the cluster was created by a different CI job, there is no local kubeconfig to remove.
@@ -620,18 +623,28 @@ func (d *OCPDriver) uploadClusterState() error {
 	return err
 }
 
+// removeClusterStateEntries deletes the given files or subdirectories from stateDir (ignoring missing ones).
+func removeClusterStateEntries(stateDir string, names ...string) error {
+	for _, name := range names {
+		if err := os.RemoveAll(filepath.Join(stateDir, name)); err != nil {
+			return fmt.Errorf("removing %s from cluster state dir: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// removeManualCredentialsState deletes local manual-credentials artifacts (ccoctl-name and credreqs)
+// after cleanup succeeds so reusing a stickyWorkDir does not carry stale state into a future create.
+func removeManualCredentialsState(stateDir string) error {
+	return removeClusterStateEntries(stateDir, ocpCCOCTLNameFilename, ocpCredReqsDirName)
+}
+
 // sanitizeClusterStateDir deletes installer files that embed GCP credentials
 // (terraform.platform.auto.tfvars.json and .openshift_install_state.json, which caches
 // TerraformVariables including the serialized tfvars file) before state is uploaded.
 // Neither file is needed for destroy, ccoctl delete, or kubeconfig retrieval.
 func sanitizeClusterStateDir(stateDir string) error {
-	for _, name := range []string{ocpTerraformPlatformVarsFile, ocpInstallStateFile} {
-		p := filepath.Join(stateDir, name)
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("removing %s from cluster state dir: %w", name, err)
-		}
-	}
-	return nil
+	return removeClusterStateEntries(stateDir, ocpTerraformPlatformVarsFile, ocpInstallStateFile)
 }
 
 // downloadClusterState syncs the OCP installer state from the GCS bucket to the local work directory.
