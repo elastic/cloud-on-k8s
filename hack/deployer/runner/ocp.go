@@ -520,7 +520,8 @@ func (d *OCPDriver) authManualMode() error {
 	if err := validateActiveUserGCloudAccount(); err != nil {
 		return err
 	}
-	adc, err := ensureGCloudADC(hostADCPath(), d.plan.Ocp.GCloudProject)
+	adcPath := hostADCPath()
+	adc, err := ensureGCloudADC(adcPath, d.plan.Ocp.GCloudProject)
 	if err != nil {
 		return err
 	}
@@ -533,7 +534,13 @@ func (d *OCPDriver) authManualMode() error {
 	}
 	log.Printf("Verifying impersonation of service account %s...", sa)
 	if err := d.gcloudCommand("gcloud auth print-access-token >/dev/null").WithoutStreaming().Run(); err != nil {
-		return fmt.Errorf("failed to impersonate service account %s (ensure you have roles/iam.serviceAccountTokenCreator on it): %w", sa, err)
+		return fmt.Errorf("failed to impersonate service account %s with active gcloud account (ensure you have roles/iam.serviceAccountTokenCreator on it): %w", sa, err)
+	}
+	if err := d.gcloudCommand("gcloud auth application-default print-access-token >/dev/null").
+		WithVariable("GOOGLE_APPLICATION_CREDENTIALS", adcPath).
+		WithoutStreaming().
+		Run(); err != nil {
+		return fmt.Errorf("failed to impersonate service account %s with ADC credentials (ensure your ADC account has roles/iam.serviceAccountTokenCreator on it): %w", sa, err)
 	}
 	return nil
 }
