@@ -38,6 +38,7 @@ const (
 	ocpCCOCTLNameFilename           = "ccoctl-name"
 	ocpCredReqsDirName              = "credreqs"
 	ocpTerraformPlatformVarsFile    = "terraform.platform.auto.tfvars.json"
+	ocpInstallStateFile             = ".openshift_install_state.json"
 	DefaultOCPRunConfigTemplate     = `id: ocp-dev
 overrides:
   clusterName: %s-dev-cluster
@@ -619,12 +620,16 @@ func (d *OCPDriver) uploadClusterState() error {
 	return err
 }
 
-// sanitizeClusterStateDir deletes installer files that contain GCP credentials (terraform.platform.auto.tfvars.json)
-// before the state is uploaded. They are not needed for destroy, ccoctl delete or kubeconfig retrieval.
+// sanitizeClusterStateDir deletes installer files that embed GCP credentials
+// (terraform.platform.auto.tfvars.json and .openshift_install_state.json, which caches
+// TerraformVariables including the serialized tfvars file) before state is uploaded.
+// Neither file is needed for destroy, ccoctl delete, or kubeconfig retrieval.
 func sanitizeClusterStateDir(stateDir string) error {
-	p := filepath.Join(stateDir, ocpTerraformPlatformVarsFile)
-	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("removing %s from cluster state dir: %w", ocpTerraformPlatformVarsFile, err)
+	for _, name := range []string{ocpTerraformPlatformVarsFile, ocpInstallStateFile} {
+		p := filepath.Join(stateDir, name)
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("removing %s from cluster state dir: %w", name, err)
+		}
 	}
 	return nil
 }

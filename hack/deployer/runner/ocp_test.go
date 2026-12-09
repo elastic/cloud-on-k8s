@@ -1132,15 +1132,18 @@ func TestOCPDriver_planDelete(t *testing.T) {
 func Test_sanitizeClusterStateDir(t *testing.T) {
 	dir := t.TempDir()
 	tfvars := filepath.Join(dir, ocpTerraformPlatformVarsFile)
+	installState := filepath.Join(dir, ocpInstallStateFile)
 	metadata := filepath.Join(dir, "metadata.json")
 	require.NoError(t, os.WriteFile(tfvars, []byte(`{"gcp_service_account":"secret"}`), 0o600))
+	require.NoError(t, os.WriteFile(installState, []byte(`{"*tfvars.TerraformVariables":{"FileList":[]}}`), 0o600))
 	require.NoError(t, os.WriteFile(metadata, []byte(`{"infraID":"abc"}`), 0o600))
 
 	require.NoError(t, sanitizeClusterStateDir(dir))
 	require.False(t, fileExists(tfvars))
+	require.False(t, fileExists(installState))
 	require.True(t, fileExists(metadata))
 
-	// Idempotent when file is already absent.
+	// Idempotent when files are already absent.
 	require.NoError(t, sanitizeClusterStateDir(dir))
 }
 
