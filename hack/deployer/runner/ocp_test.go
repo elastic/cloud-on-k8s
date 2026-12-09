@@ -1303,22 +1303,32 @@ func Test_copyDirFiles(t *testing.T) {
 
 func TestOCPDriver_writeMetadataJSON(t *testing.T) {
 	tests := []struct {
-		name            string
-		staleCCOCTLName bool
+		name                 string
+		existingCCOCTLName   string
+		wantCCOCTLNameExists bool
+		wantDeletePlan       ocpDeletePlan
 	}{
 		{
-			name: "fresh state dir",
+			name:           "fresh state dir",
+			wantDeletePlan: ocpDeletePlan{runInstallerDestroy: true, deleteManualCredentials: false},
 		},
 		{
-			name:            "removes stale ccoctl-name left by a previous Cleanup iteration",
-			staleCCOCTLName: true,
+			name:               "removes stale ccoctl-name left by a previous Cleanup iteration",
+			existingCCOCTLName: "other-cluster-zzzzz",
+			wantDeletePlan:     ocpDeletePlan{runInstallerDestroy: true, deleteManualCredentials: false},
+		},
+		{
+			name:                 "preserves matching ccoctl-name for the same cluster",
+			existingCCOCTLName:   "eck-e2e-ocp-abc-x1y2z",
+			wantCCOCTLNameExists: true,
+			wantDeletePlan:       ocpDeletePlan{runInstallerDestroy: true, deleteManualCredentials: true},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if tt.staleCCOCTLName {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, ocpCCOCTLNameFilename), []byte("other-cluster-zzzzz"), 0o600))
+			if tt.existingCCOCTLName != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, ocpCCOCTLNameFilename), []byte(tt.existingCCOCTLName), 0o600))
 			}
 			d := &OCPDriver{
 				plan: Plan{
@@ -1334,7 +1344,7 @@ func TestOCPDriver_writeMetadataJSON(t *testing.T) {
 
 			require.NoError(t, d.writeMetadataJSON())
 
-			require.False(t, fileExists(filepath.Join(dir, ocpCCOCTLNameFilename)))
+			require.Equal(t, tt.wantCCOCTLNameExists, fileExists(filepath.Join(dir, ocpCCOCTLNameFilename)))
 			data, err := os.ReadFile(filepath.Join(dir, "metadata.json"))
 			require.NoError(t, err)
 			var got ocpMetadata
@@ -1347,7 +1357,7 @@ func TestOCPDriver_writeMetadataJSON(t *testing.T) {
 
 			dp, err := d.planDelete()
 			require.NoError(t, err)
-			require.Equal(t, ocpDeletePlan{runInstallerDestroy: true, deleteManualCredentials: false}, dp)
+			require.Equal(t, tt.wantDeletePlan, dp)
 		})
 	}
 }

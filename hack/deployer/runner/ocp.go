@@ -1483,7 +1483,17 @@ type gcpMetadata struct {
 // so that openshift-install destroy can locate and delete GCP resources by infra ID,
 // even when the original installer state is missing from the GCS bucket.
 func (d *OCPDriver) writeMetadataJSON() error {
-	_ = os.Remove(filepath.Join(d.runtimeState.ClusterStateDir, ocpCCOCTLNameFilename))
+	// Only remove a stale ccoctl-name belonging to a different cluster (e.g. an earlier Cleanup iteration).
+	// Preserve a marker matching d.plan.Ocp.InfraID so manual-mode resources for this cluster are still cleaned up.
+	existingID, exists, err := d.readCCOCTLName()
+	if err != nil {
+		return err
+	}
+	if exists && existingID != d.plan.Ocp.InfraID {
+		if err := removeClusterStateEntries(d.runtimeState.ClusterStateDir, ocpCCOCTLNameFilename); err != nil {
+			return err
+		}
+	}
 	meta := ocpMetadata{
 		ClusterName: d.plan.ClusterName,
 		InfraID:     d.plan.Ocp.InfraID,
