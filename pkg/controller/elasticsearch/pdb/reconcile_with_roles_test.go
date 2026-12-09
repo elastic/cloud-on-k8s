@@ -33,13 +33,13 @@ import (
 )
 
 func TestReconcileRoleSpecificPDBs(t *testing.T) {
-	rolePDB := func(esName, namespace string, role esv1.NodeRole, statefulSetNames []string, maxUnavailable int32) *policyv1.PodDisruptionBudget {
+	rolePDB := func(esName, namespace string, role esv1.NodeRole, statefulSetNames []string, minAvailable int32) *policyv1.PodDisruptionBudget {
 		pdb := &policyv1.PodDisruptionBudget{
 			Name:      esv1.PodDisruptionBudgetNameForRole(esName, string(role)),
 			Namespace: namespace,
 			Labels:    map[string]string{label.ClusterNameLabelName: esName},
 			Spec: policyv1.PodDisruptionBudgetSpec{
-				MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: maxUnavailable},
+				MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: minAvailable},
 			},
 		}
 
@@ -98,8 +98,8 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 			},
 			wantedPDBs: []*policyv1.PodDisruptionBudget{
 				// Unhealthy es cluster; 0 disruptions allowed
-				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 0),
-				rolePDB("cluster", "ns", esv1.DataRole, []string{"data1"}, 0),
+				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 1),
+				rolePDB("cluster", "ns", esv1.DataRole, []string{"data1"}, 1),
 			},
 		},
 		{
@@ -107,12 +107,12 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 			args: args{
 				es: defaultEs,
 				stss: sset.StatefulSetList{
-					ssetfixtures.TestSset{Name: "master1", Namespace: "ns", Master: true}.Build(),
-					ssetfixtures.TestSset{Name: "data1", Namespace: "ns", Data: true}.Build(),
+					ssetfixtures.TestSset{Name: "master1", Namespace: "ns", Replicas: 1, Master: true}.Build(),
+					ssetfixtures.TestSset{Name: "data1", Namespace: "ns", Replicas: 1, Data: true}.Build(),
 					// This additional sts is within the cluster, but not listed as "expected"
 					// It's roles should be deduced from it's labels. This replicates the case
 					// where an sts was recently deleted or renamed within the cluster.
-					ssetfixtures.TestSset{Name: "frozen1", Namespace: "ns", DataFrozen: true}.Build(),
+					ssetfixtures.TestSset{Name: "frozen1", Namespace: "ns", Replicas: 1, DataFrozen: true}.Build(),
 				},
 				builder: NewBuilder("cluster").
 					WithNamespace("ns").
@@ -121,9 +121,9 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 			},
 			wantedPDBs: []*policyv1.PodDisruptionBudget{
 				// Unhealthy es cluster; 0 disruptions allowed
-				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 0),
-				rolePDB("cluster", "ns", esv1.DataRole, []string{"data1"}, 0),
-				rolePDB("cluster", "ns", esv1.DataFrozenRole, []string{"frozen1"}, 0),
+				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 1),
+				rolePDB("cluster", "ns", esv1.DataRole, []string{"data1"}, 1),
+				rolePDB("cluster", "ns", esv1.DataFrozenRole, []string{"frozen1"}, 1),
 			},
 		},
 		{
@@ -136,7 +136,7 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 					WithNodeSet("data2", 2, esv1.DataHotRole),
 			},
 			wantedPDBs: []*policyv1.PodDisruptionBudget{
-				rolePDB("cluster", "ns", esv1.DataRole, []string{"data2", "master-data1"}, 1),
+				rolePDB("cluster", "ns", esv1.DataRole, []string{"data2", "master-data1"}, 3),
 			},
 		},
 		{
@@ -149,7 +149,7 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 					WithNodeSet("data2", 2, esv1.DataHotRole),
 			},
 			wantedPDBs: []*policyv1.PodDisruptionBudget{
-				rolePDB("cluster", "ns", esv1.DataRole, []string{"data2", "master-data1"}, 1),
+				rolePDB("cluster", "ns", esv1.DataRole, []string{"data2", "master-data1"}, 2),
 			},
 		},
 		{
@@ -165,7 +165,7 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 			},
 			wantedPDBs: []*policyv1.PodDisruptionBudget{
 				// single node cluster should allow 1 pod to be unavailable when cluster is healthy.
-				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 1),
+				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 0),
 			},
 		},
 		{
@@ -180,8 +180,8 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 			},
 			wantedPDBs: []*policyv1.PodDisruptionBudget{
 				// Unhealthy es cluster; 0 disruptions allowed
-				rolePDB("cluster", "ns", "", []string{"coord1", "coord2"}, 0),
-				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 0),
+				rolePDB("cluster", "ns", "", []string{"coord1", "coord2"}, 2),
+				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 1),
 			},
 		},
 		{
@@ -196,8 +196,8 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 			},
 			wantedPDBs: []*policyv1.PodDisruptionBudget{
 				// Unhealthy es cluster; 0 disruptions allowed
-				rolePDB("cluster", "ns", esv1.DataRole, []string{"master-data1", "data-ingest1"}, 0),
-				rolePDB("cluster", "ns", esv1.MLRole, []string{"ml1"}, 0),
+				rolePDB("cluster", "ns", esv1.DataRole, []string{"master-data1", "data-ingest1"}, 2),
+				rolePDB("cluster", "ns", esv1.MLRole, []string{"ml1"}, 1),
 			},
 		},
 		{
@@ -212,7 +212,7 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 				return args{
 					initObjs: []client.Object{
 						withOwnerRef(defaultPDB(), es),
-						withOwnerRef(rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 0), es),
+						withOwnerRef(rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 1), es),
 					},
 					es: es,
 					builder: NewBuilder("cluster").
@@ -232,7 +232,7 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 						Namespace: "ns",
 						Labels:    map[string]string{label.ClusterNameLabelName: "cluster"},
 						Spec: policyv1.PodDisruptionBudgetSpec{
-							MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 2}, // Wrong value
+							MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 2}, // Legacy maxUnavailable spec, must be replaced
 							Selector: &metav1.LabelSelector{
 								MatchLabels: map[string]string{
 									label.ClusterNameLabelName:     "cluster",
@@ -249,7 +249,7 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 			},
 			wantedPDBs: []*policyv1.PodDisruptionBudget{
 				// Unhealthy es cluster; 0 disruptions allowed
-				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 0),
+				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 1),
 			},
 		},
 	}
@@ -289,7 +289,8 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 				actualPDB := &retrievedPDBs.Items[idx]
 
 				// Verify key fields match (ignore metadata like resourceVersion, etc.)
-				require.Equal(t, expectedPDB.Spec.MaxUnavailable, actualPDB.Spec.MaxUnavailable, "MaxUnavailable should match for PDB %s", expectedPDB.Name)
+				require.Equal(t, expectedPDB.Spec.MinAvailable, actualPDB.Spec.MinAvailable, "MinAvailable should match for PDB %s", expectedPDB.Name)
+				require.Nil(t, actualPDB.Spec.MaxUnavailable, "MaxUnavailable must not be set for PDB %s", expectedPDB.Name)
 				require.Equal(t, expectedPDB.Spec.Selector, actualPDB.Spec.Selector, "Selector should match for PDB %s", expectedPDB.Name)
 				require.Equal(t, expectedPDB.Labels[label.ClusterNameLabelName], actualPDB.Labels[label.ClusterNameLabelName], "Cluster label should match for PDB %s", expectedPDB.Name)
 			}
@@ -383,7 +384,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
 					},
 				},
 			},
@@ -431,7 +432,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
 					},
 				},
 			},
@@ -475,7 +476,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
 					},
 				},
 			},
@@ -521,7 +522,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
 					},
 				},
 				{
@@ -554,7 +555,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
 					},
 				},
 				{
@@ -587,7 +588,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
 					},
 				},
 			},
@@ -631,7 +632,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
 					},
 				},
 			},
@@ -677,7 +678,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 3},
 					},
 				},
 			},
@@ -723,7 +724,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 2},
 					},
 				},
 				{
@@ -756,7 +757,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
 					},
 				},
 			},
@@ -802,7 +803,7 @@ func TestExpectedRolePDBs(t *testing.T) {
 								},
 							},
 						},
-						MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+						MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 3},
 					},
 				},
 			},
@@ -1339,6 +1340,105 @@ func TestGroupBySharedRoles(t *testing.T) {
 				_, exists := tt.want[role]
 				assert.True(t, exists, "Unexpected group found: %s", role)
 			}
+		})
+	}
+}
+
+func Test_buildRoleSpecificPDBSpec(t *testing.T) {
+	esWithHealth := func(health esv1.ElasticsearchHealth) esv1.Elasticsearch {
+		return esv1.Elasticsearch{
+			Name:      "cluster",
+			Namespace: "ns",
+			Status:    esv1.ElasticsearchStatus{Health: health},
+		}
+	}
+	tests := []struct {
+		name    string
+		health  esv1.ElasticsearchHealth
+		role    esv1.NodeRole
+		builder Builder
+		// group holds the indices of the StatefulSets selected by the PDB.
+		group            []int
+		wantMinAvailable int32
+	}{
+		{
+			name:             "red health: no disruption, minAvailable is the number of selected pods",
+			health:           esv1.ElasticsearchRedHealth,
+			role:             esv1.DataRole,
+			builder:          NewBuilder("cluster").WithNamespace("ns").WithNodeSet("data1", 3, esv1.DataRole).WithNodeSet("master1", 3, esv1.MasterRole),
+			group:            []int{0},
+			wantMinAvailable: 3,
+		},
+		{
+			name:             "unknown health: no disruption, minAvailable is the number of selected pods",
+			health:           esv1.ElasticsearchUnknownHealth,
+			role:             esv1.MasterRole,
+			builder:          NewBuilder("cluster").WithNamespace("ns").WithNodeSet("data1", 3, esv1.DataRole).WithNodeSet("master1", 3, esv1.MasterRole),
+			group:            []int{1},
+			wantMinAvailable: 3,
+		},
+		{
+			name:             "empty health: no disruption, minAvailable is the number of selected pods",
+			health:           esv1.ElasticsearchHealth(""),
+			role:             esv1.MasterRole,
+			builder:          NewBuilder("cluster").WithNamespace("ns").WithNodeSet("data1", 3, esv1.DataRole).WithNodeSet("master1", 3, esv1.MasterRole),
+			group:            []int{1},
+			wantMinAvailable: 3,
+		},
+		{
+			name:             "yellow health: no disruption for data roles",
+			health:           esv1.ElasticsearchYellowHealth,
+			role:             esv1.DataRole,
+			builder:          NewBuilder("cluster").WithNamespace("ns").WithNodeSet("data1", 3, esv1.DataRole).WithNodeSet("master1", 3, esv1.MasterRole),
+			group:            []int{0},
+			wantMinAvailable: 3,
+		},
+		{
+			name:             "yellow health: one disruption for non-data roles",
+			health:           esv1.ElasticsearchYellowHealth,
+			role:             esv1.MasterRole,
+			builder:          NewBuilder("cluster").WithNamespace("ns").WithNodeSet("data1", 3, esv1.DataRole).WithNodeSet("master1", 3, esv1.MasterRole),
+			group:            []int{1},
+			wantMinAvailable: 2,
+		},
+		{
+			name:             "green health: one disruption across all selected StatefulSets",
+			health:           esv1.ElasticsearchGreenHealth,
+			role:             esv1.DataRole,
+			builder:          NewBuilder("cluster").WithNamespace("ns").WithNodeSet("data1", 3, esv1.DataRole).WithNodeSet("data2", 2, esv1.DataHotRole).WithNodeSet("master1", 3, esv1.MasterRole),
+			group:            []int{0, 1},
+			wantMinAvailable: 4,
+		},
+		{
+			name:             "single node cluster: one disruption allowed, minAvailable is 0",
+			health:           esv1.ElasticsearchGreenHealth,
+			role:             esv1.MasterRole,
+			builder:          NewBuilder("cluster").WithNamespace("ns").WithNodeSet("master1", 1, esv1.MasterRole),
+			group:            []int{0},
+			wantMinAvailable: 0,
+		},
+		{
+			name:             "no pods in the selected StatefulSets: minAvailable is clamped to 0",
+			health:           esv1.ElasticsearchGreenHealth,
+			role:             esv1.MasterRole,
+			builder:          NewBuilder("cluster").WithNamespace("ns").WithNodeSet("master1", 0, esv1.MasterRole).WithNodeSet("data1", 2, esv1.DataRole),
+			group:            []int{0},
+			wantMinAvailable: 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			all := tt.builder.GetStatefulSets()
+			group := make(sset.StatefulSetList, 0, len(tt.group))
+			for _, i := range tt.group {
+				group = append(group, all[i])
+			}
+			spec := buildRoleSpecificPDBSpec(context.Background(), esWithHealth(tt.health), tt.role, group, all)
+			// maxUnavailable must never be set: managed Kubernetes upgrade pre-checks (e.g. AKS)
+			// reject PDBs with maxUnavailable: 0.
+			require.Nil(t, spec.MaxUnavailable)
+			require.NotNil(t, spec.MinAvailable)
+			require.Equal(t, intstr.IntOrString{Type: intstr.Int, IntVal: tt.wantMinAvailable}, *spec.MinAvailable)
 		})
 	}
 }
