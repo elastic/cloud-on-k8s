@@ -5,6 +5,10 @@
   "labels": [
     ">renovate"
   ],
+  "baseBranchPatterns": [
+    "main",
+    "3.6"
+  ],
   "customManagers": [
     {
       "customType": "regex",
@@ -200,6 +204,17 @@
       "schedule": [
         "at any time"
       ]
+    },
+    {
+      "description": "Disable major and minor updates on the 3.6 release branch. That leaves patch, pin and digest updates (Go patch releases, wolfi/UBI base images, the buildkite agent digest).",
+      "matchBaseBranches": [
+        "3.6"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "enabled": false
     }
   ],
   "separateMajorMinor": true
