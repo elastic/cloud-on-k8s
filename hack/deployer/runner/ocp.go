@@ -39,6 +39,7 @@ const (
 	ocpCredReqsDirName              = "credreqs"
 	ocpTerraformPlatformVarsFile    = "terraform.platform.auto.tfvars.json"
 	ocpInstallStateFile             = ".openshift_install_state.json"
+	ocpTerraformVariablesStateKey   = "*tfvars.TerraformVariables"
 	DefaultOCPRunConfigTemplate     = `id: ocp-dev
 overrides:
   clusterName: %s-dev-cluster
@@ -639,12 +640,40 @@ func removeManualCredentialsState(stateDir string) error {
 	return removeClusterStateEntries(stateDir, ocpCCOCTLNameFilename, ocpCredReqsDirName)
 }
 
-// sanitizeClusterStateDir deletes installer files that embed GCP credentials
-// (terraform.platform.auto.tfvars.json and .openshift_install_state.json, which caches
-// TerraformVariables including the serialized tfvars file) before state is uploaded.
-// Neither file is needed for destroy, ccoctl delete, or kubeconfig retrieval.
+// sanitizeClusterStateDir removes GCP credentials from the installer state directory before upload:
+// deletes terraform.platform.auto.tfvars.json and strips *tfvars.TerraformVariables from
+// .openshift_install_state.json while keeping the rest of the state cache intact for destroy and retries.
 func sanitizeClusterStateDir(stateDir string) error {
-	return removeClusterStateEntries(stateDir, ocpTerraformPlatformVarsFile, ocpInstallStateFile)
+	if err := removeClusterStateEntries(stateDir, ocpTerraformPlatformVarsFile); err != nil {
+		return err
+	}
+	return scrubInstallStateFile(filepath.Join(stateDir, ocpInstallStateFile))
+}
+
+func scrubInstallStateFile(path string) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", ocpInstallStateFile, err)
+	}
+	assets := map[string]json.RawMessage{}
+	if err := json.Unmarshal(data, &assets); err != nil {
+		return fmt.Errorf("parsing %s: %w", ocpInstallStateFile, err)
+	}
+	if _, ok := assets[ocpTerraformVariablesStateKey]; !ok {
+		return nil
+	}
+	delete(assets, ocpTerraformVariablesStateKey)
+	out, err := json.MarshalIndent(assets, "", "    ")
+	if err != nil {
+		return fmt.Errorf("marshalling %s: %w", ocpInstallStateFile, err)
+	}
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		return fmt.Errorf("writing %s: %w", ocpInstallStateFile, err)
+	}
+	return nil
 }
 
 // downloadClusterState syncs the OCP installer state from the GCS bucket to the local work directory.

@@ -1135,16 +1135,30 @@ func Test_sanitizeClusterStateDir(t *testing.T) {
 	installState := filepath.Join(dir, ocpInstallStateFile)
 	metadata := filepath.Join(dir, "metadata.json")
 	require.NoError(t, os.WriteFile(tfvars, []byte(`{"gcp_service_account":"secret"}`), 0o600))
-	require.NoError(t, os.WriteFile(installState, []byte(`{"*tfvars.TerraformVariables":{"FileList":[]}}`), 0o600))
+	require.NoError(t, os.WriteFile(installState, []byte(`{
+		"*installconfig.ClusterID": {"UUID": "test-uuid", "InfraID": "example-ab12c"},
+		"*tfvars.TerraformVariables": {"FileList": [{"Filename": "terraform.platform.auto.tfvars.json", "Data": "c2VjcmV0"}]}
+	}`), 0o600))
 	require.NoError(t, os.WriteFile(metadata, []byte(`{"infraID":"abc"}`), 0o600))
 
 	require.NoError(t, sanitizeClusterStateDir(dir))
 	require.False(t, fileExists(tfvars))
-	require.False(t, fileExists(installState))
+	require.True(t, fileExists(installState))
 	require.True(t, fileExists(metadata))
 
-	// Idempotent when files are already absent.
+	scrubbedBytes, err := os.ReadFile(installState)
+	require.NoError(t, err)
+	var scrubbed map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(scrubbedBytes, &scrubbed))
+	require.NotContains(t, scrubbed, ocpTerraformVariablesStateKey)
+	require.Contains(t, scrubbed, "*installconfig.ClusterID")
+
+	// Idempotent when tfvars is absent and state is already scrubbed.
 	require.NoError(t, sanitizeClusterStateDir(dir))
+
+	// Fails safe if state file is corrupt JSON.
+	require.NoError(t, os.WriteFile(installState, []byte(`{not-json`), 0o600))
+	require.Error(t, sanitizeClusterStateDir(dir))
 }
 
 func Test_removeManualCredentialsState(t *testing.T) {
