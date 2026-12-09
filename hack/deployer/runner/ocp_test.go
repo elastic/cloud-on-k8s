@@ -1147,6 +1147,60 @@ func Test_sanitizeClusterStateDir(t *testing.T) {
 	require.NoError(t, sanitizeClusterStateDir(dir))
 }
 
+func Test_checkCCOCTLDeleteOutput(t *testing.T) {
+	tests := []struct {
+		name      string
+		out       string
+		wantErr   bool
+		errSubstr string
+	}{
+		{
+			name: "clean deletion",
+			out: strings.Join([]string{
+				`2026/12/09 12:00:00 Credentials loaded from environment variable "GOOGLE_CREDENTIALS"`,
+				"2026/12/09 12:00:01 Deleted object keys.json from bucket example-ab12c-oidc",
+				"2026/12/09 12:00:02 OIDC bucket example-ab12c-oidc deleted",
+				"2026/12/09 12:00:03 IAM service account example-ab12c-openshift-ingress deleted",
+				"2026/12/09 12:00:04 Workload identity pool example-ab12c deleted",
+			}, "\n"),
+			wantErr: false,
+		},
+		{
+			name: "404 not-found errors ignored for idempotent retry",
+			out: strings.Join([]string{
+				"2026/12/09 12:00:01 Failed to list objects from bucket example-ab12c-oidc: googleapi: Error 404: The specified bucket does not exist., notFound",
+				"2026/12/09 12:00:02 Failed to delete the OIDC bucket example-ab12c-oidc: googleapi: Error 404: The specified bucket does not exist., notFound",
+				"2026/12/09 12:00:03 Failed to delete workload identity pool example-ab12c: googleapi: Error 404: Requested entity was not found., notFound",
+			}, "\n"),
+			wantErr: false,
+		},
+		{
+			name:      "403 permission denied fails",
+			out:       "2026/12/09 12:00:01 Failed to delete workload identity pool example-ab12c: googleapi: Error 403: Permission denied, forbidden\n",
+			wantErr:   true,
+			errSubstr: "Error 403",
+		},
+		{
+			name:      "concurrent IAM policy timeout fails",
+			out:       "2026/12/09 12:00:01 timed out removing project policy bindings for service account due to concurrent policy changes, please retry\n",
+			wantErr:   true,
+			errSubstr: "timed out removing project policy bindings",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkCCOCTLDeleteOutput(tt.out)
+			if tt.wantErr {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tt.errSubstr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func Test_copyDirFiles(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -968,11 +968,30 @@ func (d *OCPDriver) deleteManualCredentials() error {
 		"/ccoctl gcp delete --name=%s --project=%s --credentials-requests-dir=%s",
 		infraID, d.plan.Ocp.GCloudProject, credReqsContainerDir,
 	)
-	if err := d.runClientContainer(credsPath, true, ccoctlDeleteArgs); err != nil {
+	out, err := exec.NewCommand(d.clientContainerCmd(credsPath, true, ccoctlDeleteArgs)).Output()
+	if err != nil {
 		return fmt.Errorf("running ccoctl gcp delete: %w", err)
 	}
 
-	return nil
+	// ccoctl gcp delete logs per-resource deletion errors and still exits 0; fail if it reported
+	// any non-404 error so delete() keeps cluster state intact for retry.
+	return checkCCOCTLDeleteOutput(out)
+}
+
+func checkCCOCTLDeleteOutput(out string) error {
+	var errs error
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(line)
+		lower := strings.ToLower(line)
+		if !strings.Contains(lower, "failed ") && !strings.Contains(lower, "timed out ") {
+			continue
+		}
+		if strings.Contains(lower, "error 404") || strings.Contains(lower, "notfound") || strings.Contains(lower, "not_found") {
+			continue
+		}
+		errs = errors.Join(errs, errors.New(line))
+	}
+	return errs
 }
 
 // extractCredReqs extracts included CredentialsRequests from the OCP release image
