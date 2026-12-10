@@ -14,6 +14,7 @@ import (
 	"net"
 	"strconv"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -30,6 +31,8 @@ const (
 	beatsPort        = 5044
 	// beatsExternalSAN is a name which is not one of the names of the Kubernetes Services of Logstash.
 	beatsExternalSAN = "logstash-external.example.com"
+	// beatsDialTimeout is the maximum duration of one attempt to connect to the beats input, TLS handshake included.
+	beatsDialTimeout = 10 * time.Second
 )
 
 // TestLogstashCustomServiceTLS verifies that the subject alternative names of a custom Service are added to the
@@ -117,6 +120,8 @@ func beatsServiceDNSName(b logstash.Builder) string {
 // checkBeatsCertificate opens a TLS connection to the beats input and verifies the certificate of the input against
 // the CA published by the operator, for the given server name.
 func checkBeatsCertificate(b logstash.Builder, k *test.K8sClient, serverName string) test.Step {
+	// one dialer for all the attempts: a forwarder lives for the duration of the process
+	forwardingDialer := portforward.NewForwardingDialer()
 	return test.Step{
 		Name: fmt.Sprintf("Certificate of the beats input should be valid for %s", serverName),
 		Test: test.Eventually(func() error {
@@ -132,12 +137,16 @@ func checkBeatsCertificate(b logstash.Builder, k *test.K8sClient, serverName str
 				}
 			}
 
+			// the timeout prevents an attempt that hangs from blocking the next attempts
+			ctx, cancel := context.WithTimeout(context.Background(), beatsDialTimeout)
+			defer cancel()
+
 			addr := net.JoinHostPort(beatsServiceDNSName(b), strconv.Itoa(beatsPort))
 			var conn net.Conn
 			if test.Ctx().AutoPortForwarding {
-				conn, err = portforward.NewForwardingDialer().DialContext(context.Background(), "tcp", addr)
+				conn, err = forwardingDialer.DialContext(ctx, "tcp", addr)
 			} else {
-				conn, err = net.Dial("tcp", addr) //nolint:noctx
+				conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 			}
 			if err != nil {
 				return fmt.Errorf("dial to Logstash beats input: %w", err)
@@ -150,7 +159,7 @@ func checkBeatsCertificate(b logstash.Builder, k *test.K8sClient, serverName str
 				ServerName: serverName,
 				MinVersion: tls.VersionTLS12,
 			})
-			if err := tlsConn.Handshake(); err != nil {
+			if err := tlsConn.HandshakeContext(ctx); err != nil {
 				return fmt.Errorf("TLS handshake with Logstash beats input for server name %s: %w", serverName, err)
 			}
 			return nil
