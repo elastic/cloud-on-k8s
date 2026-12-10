@@ -11791,6 +11791,11 @@ spec:
                         so that it can also be used by the Logstash inputs exposed through the Service. The certificate and its key
                         are available in the Logstash container in the `/mnt/elastic-internal/http-certs` directory.
                         `certificate` and `certificateAuthorities` are ignored for Services other than `api`.
+                        If the `tls.certificate` Secret of the `api` Service contains a certificate (`tls.crt`, `tls.key`), it is used
+                        as it is and nothing is added to it for the other Services. If it only contains a CA (`ca.crt`, `ca.key`),
+                        the certificate is issued from this CA and includes the names of the other Services.
+                        If TLS is disabled for the `api` Service only, a certificate is still issued for the other Services:
+                        disable the self-signed certificate of each Service to have no certificate.
                       properties:
                         certificate:
                           description: |-
