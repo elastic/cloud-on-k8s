@@ -341,6 +341,12 @@ func Test_Start(t *testing.T) {
 
 func startTrial(t *testing.T, k8sClient client.Client) {
 	t.Helper()
+	startTrialWith(t, k8sClient, nil, nil)
+}
+
+// startTrialWith starts a trial and lets the caller change the license before and after it is signed.
+func startTrialWith(t *testing.T, k8sClient client.Client, beforeSign, afterSign func(*commonlicense.EnterpriseLicense)) {
+	t.Helper()
 	// start a trial
 	trialState, err := commonlicense.NewTrialState()
 	require.NoError(t, err)
@@ -354,8 +360,14 @@ func startTrial(t *testing.T, k8sClient client.Client) {
 	// fetch user created license
 	licenseSecret, license, err := commonlicense.TrialLicense(wrappedClient, licenseNSN)
 	require.NoError(t, err)
+	if beforeSign != nil {
+		beforeSign(&license)
+	}
 	// fill in and sign
 	require.NoError(t, trialState.InitTrialLicense(context.Background(), &license))
+	if afterSign != nil {
+		afterSign(&license)
+	}
 	status, err := commonlicense.ExpectedTrialStatus(operatorNs, licenseNSN, trialState)
 	require.NoError(t, err)
 	// persist status

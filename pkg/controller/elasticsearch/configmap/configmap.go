@@ -19,10 +19,13 @@ import (
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/tracing"
+	esclient "github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/client"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/initcontainer"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/nodespec"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/services"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/shutdown"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
+	ulog "github.com/elastic/cloud-on-k8s/v3/pkg/utils/log"
 )
 
 // ReconcileScriptsConfigMap reconciles a configmap containing scripts and related configuration used by
@@ -32,7 +35,7 @@ func ReconcileScriptsConfigMap(ctx context.Context, c k8s.Client, es esv1.Elasti
 	span, ctx := apm.StartSpan(ctx, "reconcile_scripts", tracing.SpanTypeApp)
 	defer span.End()
 
-	fsScript, err := initcontainer.RenderPrepareFsScript(es.DownwardNodeLabels())
+	fsScript, err := initcontainer.RenderPrepareFsScript(es.DownwardNodeLabels(), es.HasPlugins())
 	if err != nil {
 		return err
 	}
@@ -40,6 +43,14 @@ func ReconcileScriptsConfigMap(ctx context.Context, c k8s.Client, es esv1.Elasti
 	preStopScript, err := nodespec.RenderPreStopHookScript(services.InternalServiceURL(es))
 	if err != nil {
 		return err
+	}
+
+	// a malformed annotation is admitted with a warning by the webhook: ignore it here, like the operator-driven restarts do.
+	// This runs on every reconcile, so only log at debug level.
+	allocationDelay := shutdown.AllocationDelayFromAnnotations(es.Annotations, ulog.FromContext(ctx).V(1))
+	allocationDelayValue := ""
+	if allocationDelay != nil {
+		allocationDelayValue = esclient.FormatTimeValue(*allocationDelay)
 	}
 
 	// merge into a copy of meta: the caller reuses meta.Labels for other resources (eg. the StatefulSets),
@@ -56,6 +67,7 @@ func ReconcileScriptsConfigMap(ctx context.Context, c k8s.Client, es esv1.Elasti
 			nodespec.LegacyReadinessProbeScriptConfigKey: nodespec.LegacyReadinessProbeScript,
 			nodespec.ReadinessPortProbeScriptConfigKey:   nodespec.ReadinessPortProbeScript,
 			nodespec.PreStopHookScriptConfigKey:          preStopScript,
+			nodespec.PreStopAllocationDelayConfigKey:     allocationDelayValue,
 			initcontainer.PrepareFsScriptConfigKey:       fsScript,
 			initcontainer.SuspendScriptConfigKey:         initcontainer.SuspendScript,
 			initcontainer.SuspendedHostsFile:             initcontainer.RenderSuspendConfiguration(es),

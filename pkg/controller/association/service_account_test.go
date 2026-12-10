@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/crypto/pbkdf2"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
@@ -53,6 +54,14 @@ var (
 		Namespace: "e2e-venus",
 		Name:      "kibana-sample-kibana-user",
 		UID:       types.UID("6f5cb31d-69c4-409d-8b8d-8eafafc6bbd7"),
+		OwnerReferences: []metav1.OwnerReference{{
+			APIVersion:         "kibana.k8s.elastic.co/v1",
+			Kind:               "Kibana",
+			Name:               "kibana-sample",
+			UID:                types.UID("892ff7d8-9cf2-48f0-89bc-5a530e77a930"),
+			Controller:         new(true),
+			BlockOwnerDeletion: new(true),
+		}},
 		Labels: map[string]string{
 			"eck.k8s.elastic.co/credentials":                 "true",
 			"eck.k8s.elastic.co/watched":                     "true",
@@ -72,9 +81,17 @@ var (
 	}
 
 	expectedElasticsearchUserSecret = corev1.Secret{
-		Namespace:       "e2e-mercury",
-		Name:            "e2e-venus-kibana-sample-kibana-user",
-		UID:             types.UID("0c60f0f4-5847-48b7-b539-c76746a7394f"),
+		Namespace: "e2e-mercury",
+		Name:      "e2e-venus-kibana-sample-kibana-user",
+		UID:       types.UID("0c60f0f4-5847-48b7-b539-c76746a7394f"),
+		OwnerReferences: []metav1.OwnerReference{{
+			APIVersion:         "elasticsearch.k8s.elastic.co/v1",
+			Kind:               "Elasticsearch",
+			Name:               "elasticsearch-sample",
+			UID:                types.UID("eda4b94f-687d-4797-af3b-e46b248b82af"),
+			Controller:         new(true),
+			BlockOwnerDeletion: new(true),
+		}},
 		ResourceVersion: "3443557",
 		Labels: map[string]string{
 			"common.k8s.elastic.co/type":                     "service-account-token",

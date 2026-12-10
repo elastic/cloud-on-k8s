@@ -4,19 +4,49 @@
 
 package k8s
 
-import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+import (
+	"k8s.io/apimachinery/pkg/api/equality"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
 
 // OverrideControllerReference overrides the controller owner reference with the given owner reference.
+// Owner references are keyed by UID: an existing reference to the same owner is replaced rather than duplicated,
+// for example to promote a non-controller reference to the controller one. If there is neither a controller owner
+// reference nor a reference to the same owner, the given one is appended to the existing owner references.
 func OverrideControllerReference(obj metav1.Object, newOwner metav1.OwnerReference) {
 	owners := obj.GetOwnerReferences()
-
-	ref := indexOfCtrlRef(owners)
-	if ref == -1 {
-		obj.SetOwnerReferences([]metav1.OwnerReference{newOwner})
-		return
+	updated := make([]metav1.OwnerReference, 0, len(owners)+1)
+	replaced := false
+	for _, owner := range owners {
+		if (owner.Controller != nil && *owner.Controller) || owner.UID == newOwner.UID {
+			// keep the new owner at the position of the first reference it replaces
+			if !replaced {
+				updated = append(updated, newOwner)
+				replaced = true
+			}
+			continue
+		}
+		updated = append(updated, owner)
 	}
-	owners[ref] = newOwner
-	obj.SetOwnerReferences(owners)
+	if !replaced {
+		updated = append(updated, newOwner)
+	}
+	obj.SetOwnerReferences(updated)
+}
+
+// NeedsControllerReferenceUpdate returns true if the expected object has a controller owner reference which is missing
+// or different on the reconciled object. Other owner references, for example set by a user, are ignored.
+func NeedsControllerReferenceUpdate(reconciled, expected metav1.Object) bool {
+	if reconciled == nil || expected == nil {
+		return false
+	}
+	expectedCtrlRef := metav1.GetControllerOfNoCopy(expected)
+	if expectedCtrlRef == nil {
+		// no controller owner reference expected
+		return false
+	}
+	reconciledCtrlRef := metav1.GetControllerOfNoCopy(reconciled)
+	return reconciledCtrlRef == nil || !equality.Semantic.DeepEqual(*reconciledCtrlRef, *expectedCtrlRef)
 }
 
 func HasOwner(resource, owner metav1.Object) bool {

@@ -103,18 +103,31 @@ func validPVCModification(ctx context.Context, current esv1.Elasticsearch, propo
 	}
 	for i, proposedNodeSet := range proposed.Spec.NodeSets {
 		currentNodeSet := getNodeSet(proposedNodeSet.Name, current)
+		// Mirror BuildStatefulSet (AppendDefaultPVCs): a nodeSet that omits volumeClaimTemplates gets the
+		// default elasticsearch-data claim injected at build time. Resolve defaults on both sides so that an
+		// explicit claim equivalent to the default is not seen as a modification.
+		proposedVCTs := defaults.AppendDefaultPVCs(
+			proposedNodeSet.VolumeClaimTemplates,
+			proposedNodeSet.PodTemplate.Spec,
+			volume.DefaultVolumeClaimTemplates...,
+		)
 		if currentNodeSet != nil {
+			currentVCTs := defaults.AppendDefaultPVCs(
+				currentNodeSet.VolumeClaimTemplates,
+				currentNodeSet.PodTemplate.Spec,
+				volume.DefaultVolumeClaimTemplates...,
+			)
 			// Check that no modification was made to the claims, except on storage requests.
 			// This runs regardless of whether autoscaling is active: storage class, access modes,
 			// and claim identity are immutable even for autoscaler-managed NodeSets.
 			if !apiequality.Semantic.DeepEqual(
-				claimsWithoutStorageReq(currentNodeSet.VolumeClaimTemplates),
-				claimsWithoutStorageReq(proposedNodeSet.VolumeClaimTemplates),
+				claimsWithoutStorageReq(currentVCTs),
+				claimsWithoutStorageReq(proposedVCTs),
 			) {
 				errs = append(errs, field.Invalid(
 					field.NewPath("spec").Child("nodeSets").Index(i).Child("volumeClaimTemplates"),
 					proposedNodeSet.VolumeClaimTemplates,
-					volumevalidations.PvcImmutableErrMsg,
+					pvcClaimChangedErrMsg,
 				))
 				continue
 			}
@@ -175,15 +188,8 @@ func validPVCModification(ctx context.Context, current esv1.Elasticsearch, propo
 			}
 		}
 
-		// Mirror BuildStatefulSet (AppendDefaultPVCs → ApplyStorageOverride): a nodeSet that omits
-		// volumeClaimTemplates gets the default elasticsearch-data claim injected at build time, so
-		// the validator must produce the same resolved claim list or it compares against an empty
-		// slice and silently misses storage-decrease checks on the default claim.
-		proposedVCTs := defaults.AppendDefaultPVCs(
-			proposedNodeSet.VolumeClaimTemplates,
-			proposedNodeSet.PodTemplate.Spec,
-			volume.DefaultVolumeClaimTemplates...,
-		)
+		// Mirror BuildStatefulSet (AppendDefaultPVCs → ApplyStorageOverride) using the defaulted claims
+		// computed above, or the comparison would silently miss storage-decrease checks on the default claim.
 		proposedClaims := volume.ApplyStorageOverride(proposedVCTs, proposedNodeSet.Resources.Storage)
 		if err := volumevalidations.ValidateClaimsStorageUpdate(ctx, k8sClient, matchingSset.Spec.VolumeClaimTemplates, proposedClaims, validateStorageClass); err != nil {
 			errs = append(errs, field.Invalid(

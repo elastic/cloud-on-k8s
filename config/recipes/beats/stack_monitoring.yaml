@@ -6,7 +6,7 @@ metadata:
   name: metricbeat
 spec:
   type: metricbeat
-  version: 9.5.1
+  version: 9.5.7
   elasticsearchRef:
     name: elasticsearch-monitoring
   config:
@@ -22,19 +22,10 @@ spec:
                     kubernetes.labels.scrape: es
                 config:
                   - module: elasticsearch
+                    # xpack.enabled enables the metricsets required for Stack Monitoring.
+                    # ingest_pipeline is the only optional metricset that is not enabled by default.
                     metricsets:
-                      - ccr
-                      - cluster_stats
-                      - enrich
-                      - index
-                      - index_recovery
-                      - index_summary
                       - ingest_pipeline
-                      - ml_job
-                      - node
-                      - node_stats
-                      - pending_tasks
-                      - shard
                     period: 10s
                     hosts: "https://${data.host}:${data.ports.https}"
                     username: ${MONITORED_ES_USERNAME}
@@ -48,8 +39,6 @@ spec:
                     kubernetes.labels.scrape: kb
                 config:
                   - module: kibana
-                    metricsets:
-                      - stats
                     period: 10s
                     hosts: "https://${data.host}:${data.ports.https}"
                     username: ${MONITORED_ES_USERNAME}
@@ -140,7 +129,7 @@ metadata:
   name: filebeat
 spec:
   type: filebeat
-  version: 9.5.1
+  version: 9.5.7
   elasticsearchRef:
     name: elasticsearch-monitoring
   kibanaRef:
@@ -260,7 +249,7 @@ kind: Elasticsearch
 metadata:
   name: elasticsearch
 spec:
-  version: 9.5.1
+  version: 9.5.7
   nodeSets:
   - name: default
     count: 3
@@ -276,7 +265,7 @@ kind: Kibana
 metadata:
   name: kibana
 spec:
-  version: 9.5.1
+  version: 9.5.7
   count: 1
   elasticsearchRef:
     name: elasticsearch
@@ -293,7 +282,7 @@ kind: Elasticsearch
 metadata:
   name: elasticsearch-monitoring
 spec:
-  version: 9.5.1
+  version: 9.5.7
   nodeSets:
   - name: default
     count: 3
@@ -305,7 +294,7 @@ kind: Kibana
 metadata:
   name: kibana-monitoring
 spec:
-  version: 9.5.1
+  version: 9.5.7
   count: 1
   elasticsearchRef:
     name: elasticsearch-monitoring

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -367,6 +368,14 @@ func Test_ensureTransportCertificateSecretExists(t *testing.T) {
 			label.StatefulSetNameLabelName: esv1.StatefulSet(testES.Name, "sset1"),
 			"eck.k8s.elastic.co/watched":   "true",
 		},
+		// the secret is owned by the Elasticsearch resource
+		OwnerReferences: []metav1.OwnerReference{{
+			APIVersion:         esv1.GroupVersion.String(),
+			Kind:               esv1.Kind,
+			Name:               testES.Name,
+			Controller:         new(true),
+			BlockOwnerDeletion: new(true),
+		}},
 		Data: make(map[string][]byte),
 	}
 

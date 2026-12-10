@@ -8,11 +8,11 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"testing"
 	"time"
 
-	"github.com/ghodss/yaml"
 	"k8s.io/apimachinery/pkg/types"
 
 	agentv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/agent/v1alpha1"
@@ -143,6 +143,7 @@ func TestClientAuthRequiredTransition_FleetAgent(t *testing.T) {
 
 	esBuilder := elasticsearch.NewBuilder(name).
 		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod).
 		WithClientAuthenticationRequired().
 		TolerateMutationChecksFailures()
 
@@ -212,6 +213,7 @@ func TestClientAuthRequiredCustomCertificate_FleetAgent(t *testing.T) {
 
 	esBuilder := elasticsearch.NewBuilder(name).
 		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod).
 		WithClientAuthenticationRequired().
 		TolerateMutationChecksFailures()
 
@@ -287,7 +289,8 @@ func TestClientAuthRequiredCustomCertificate_FleetAgent(t *testing.T) {
 }
 
 // TestClientAuthRequiredCustomCertificate_FleetServerToAgent tests that a fleet-managed Agent uses a user-provided
-// client certificate when connecting to a Fleet Server that has client authentication enabled.
+// client certificate when connecting to a Fleet Server that has client authentication enabled, and that the Fleet
+// Server accepts a client certificate issued by a CA of spec.http.tls.client.certificateAuthorities.
 func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 	if test.Ctx().TestLicense == "" {
 		t.Skip("Skipping client authentication test: no enterprise test license configured")
@@ -297,9 +300,11 @@ func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 	name := "test-fs-mtls-custom"
 	namespace := test.Ctx().ManagedNamespace(0)
 	userCertSecretName := name + "-user-client-cert"
+	caConfigMapName := name + "-client-ca"
 
 	esBuilder := elasticsearch.NewBuilder(name).
-		WithESMasterDataNodes(3, elasticsearch.DefaultResources)
+		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod)
 
 	kbBuilder := kibana.NewBuilder(name).
 		WithElasticsearchRef(esBuilder.Ref()).
@@ -315,6 +320,7 @@ func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 		WithElasticsearchRefs(agent.ToOutput(esBuilder.Ref(), "default")).
 		WithKibanaRef(kbBuilder.Ref()).
 		WithFleetAgentDataStreamsValidation()
+	fleetServerBuilder.Agent.Spec.HTTP.TLS.Client.CertificateAuthorities = commonv1.ConfigMapRef{ConfigMapName: caConfigMapName}
 
 	kbBuilder = kbBuilder.WithConfig(fleetConfigWithOutputsForKibana(t, fleetServerBuilder.Agent.Spec.Version, esBuilder.Ref(), fleetServerBuilder.Ref()))
 
@@ -330,6 +336,10 @@ func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 
 	certPEM, keyPEM := helper.GenerateSelfSignedClientCert(t, name)
 
+	// A client CA, and a client certificate issued by it.
+	caPEM, ca, caKey := helper.GenerateCA(t, name+"-client-ca")
+	caClientCertPEM, caClientKeyPEM := helper.GenerateClientCertSignedBy(t, name+"-client", ca, caKey)
+
 	// Wrap the agent builder to verify the custom cert is used in the fleet-server trust bundle.
 	agentWrapped := test.WrappedBuilder{
 		BuildingThis: agentBuilder,
@@ -337,6 +347,16 @@ func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 			return test.StepList{
 				clientauth.CheckClientCertificateDataStep(k, namespace, fleetServerBuilder.Agent.Name,
 					agentcontroller.AgentAssociationLabelName, agentBuilder.Agent.Name, certPEM, keyPEM),
+				{
+					Name: "Verify Fleet Server accepts a client certificate issued by a client CA",
+					Test: test.Eventually(func() error {
+						clientCert, err := tls.X509KeyPair(caClientCertPEM, caClientKeyPEM)
+						if err != nil {
+							return err
+						}
+						return agent.CheckFleetServerStatus(t.Context(), k, fleetServerBuilder.Ref().NamespacedName(), &clientCert)
+					}),
+				},
 				{
 					Name: "Verify fleet-managed Agent has fleet-server client cert configured",
 					Test: test.Eventually(func() error {
@@ -367,7 +387,14 @@ func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 		},
 	}
 
-	before, after := clientauth.UserCustomCertificateSecretLifecycleSteps(namespace, userCertSecretName, certPEM, keyPEM)
+	createUserCertSecret, deleteUserCertSecret := clientauth.UserCustomCertificateSecretLifecycleSteps(namespace, userCertSecretName, certPEM, keyPEM)
+	createCAConfigMap, deleteCAConfigMap := clientauth.ClientCAConfigMapLifecycleSteps(t, namespace, caConfigMapName, caPEM)
+	before := func(k *test.K8sClient) test.StepList {
+		return createUserCertSecret(k).WithSteps(createCAConfigMap(k))
+	}
+	after := func(k *test.K8sClient) test.StepList {
+		return deleteUserCertSecret(k).WithSteps(deleteCAConfigMap(k))
+	}
 
 	test.BeforeAfterSequence(before, after, test.LicenseTestBuilder(esBuilder), kbBuilder, fleetServerBuilder, agentWrapped).RunSequential(t)
 }
@@ -384,7 +411,8 @@ func TestClientAuthRequired_FleetServerToAgent(t *testing.T) {
 	namespace := test.Ctx().ManagedNamespace(0)
 
 	esBuilder := elasticsearch.NewBuilder(name).
-		WithESMasterDataNodes(3, elasticsearch.DefaultResources)
+		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod)
 
 	kbBuilder := kibana.NewBuilder(name).
 		WithElasticsearchRef(esBuilder.Ref()).
@@ -502,17 +530,7 @@ func fleetConfigWithOutputsForKibanaAndPolicies(
 	fleetPoliciesYAML []byte,
 ) map[string]interface{} {
 	t.Helper()
-	cfg := map[string]interface{}{}
-
-	v, err := version.Parse(agentVersion)
-	if err != nil {
-		t.Fatalf("Unable to parse Agent version: %v", err)
-	}
-	if v.GTE(version.MustParse("7.16.0")) {
-		if err := yaml.Unmarshal(fleetPoliciesYAML, &cfg); err != nil {
-			t.Fatalf("Unable to parse Fleet policies: %v", err)
-		}
-	}
+	cfg := fleetPoliciesConfig(t, agentVersion, fleetPoliciesYAML)
 
 	esURL := fmt.Sprintf("https://%s-es-http.%s.svc:9200", esRef.Name, esRef.Namespace)
 

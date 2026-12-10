@@ -42,7 +42,8 @@ func TestFleetModeWithKibanaSpace(t *testing.T) {
 	policyID := "e2e-space-policy"
 
 	esBuilder := elasticsearch.NewBuilder(name).
-		WithESMasterDataNodes(3, elasticsearch.DefaultResources)
+		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod)
 
 	kbBuilder := kibana.NewBuilder(name).
 		WithElasticsearchRef(esBuilder.Ref()).
@@ -133,7 +134,8 @@ func setupKibanaSpaceAndPolicy(k *test.K8sClient, kb kbv1.Kibana, esClusterName,
 		"id": %q,
 		"name": "E2E Test Policy in Space",
 		"namespace": "default",
-		"monitoring_enabled": ["logs", "metrics"]
+		"monitoring_enabled": ["logs", "metrics"],
+		"overrides": {"agent": {"monitoring": {"metrics_period": "10s"}}}
 	}`, policyID)
 
 	spaceScopedPath := fmt.Sprintf("/s/%s/api/fleet/agent_policies", spaceID)

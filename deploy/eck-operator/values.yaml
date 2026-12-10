@@ -35,6 +35,10 @@ installCRDs: true
 # replicaCount is the number of operator pods to run.
 replicaCount: 1
 
+# revisionHistoryLimit is the number of old revisions of the operator StatefulSet to keep.
+# When unset, Kubernetes keeps 10.
+# revisionHistoryLimit: 10
+
 image:
   # repository is the container image prefixed by the registry name.
   repository: docker.elastic.co/eck/eck-operator
@@ -83,6 +87,11 @@ podLabels: {}
 # podSecurityContext defines the pod security context for the operator pod.
 podSecurityContext:
   runAsNonRoot: true
+  # To meet the restricted Pod Security Standard, also set the RuntimeDefault seccomp profile
+  # (or use profile-restricted-pss.yaml). Leave it unset on OpenShift clusters whose SCC forbids
+  # an explicit seccomp profile, such as anyuid.
+  # seccompProfile:
+  #   type: RuntimeDefault
 
 # securityContext defines the security context of the operator container.
 securityContext:

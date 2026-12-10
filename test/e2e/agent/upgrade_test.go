@@ -23,6 +23,7 @@ func TestAgentVersionUpgradeToLatest8x(t *testing.T) {
 	esBuilder := elasticsearch.NewBuilder(name).
 		WithVersion(srcVersion).
 		WithESMasterDataNodes(3, elasticsearch.DefaultResources).
+		WithHTTPShutdownGracePeriod(fleetESShutdownGracePeriod).
 		TolerateMutationChecksFailures()
 
 	kbBuilder := kibana.NewBuilder(name).
