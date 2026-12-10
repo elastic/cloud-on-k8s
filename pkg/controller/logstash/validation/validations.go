@@ -26,9 +26,7 @@ import (
 
 const (
 	invalidSanIPErrMsg = "Invalid SAN IP address. Must be a valid IPv4 or IPv6 address"
-	// apiServiceName is the name of the Service of the Logstash API in spec.services.
-	apiServiceName  = "api"
-	pvcImmutableMsg = "Volume claim templates can only have storage requests modified. " +
+	pvcImmutableMsg    = "Volume claim templates can only have storage requests modified. " +
 		"If spec.volumeClaimTemplates has no logstash-data claim and spec.podTemplate.spec.volumes has no logstash-data volume, " +
 		"an implicit logstash-data claim is used (accessModes ReadWriteOnce, storageClassName omitted). " +
 		"An explicit logstash-data claim must match it, except for the storage request. " +
@@ -180,13 +178,13 @@ func servicesTLSWarnings(l *lsv1alpha1.Logstash) []string {
 		if service.TLS.Certificate.SecretName != "" {
 			warnings = append(warnings, fmt.Sprintf(
 				"%s is ignored: Logstash uses a single certificate, which is configured in the TLS options of the `%s` Service",
-				tlsPath.Child("certificate"), apiServiceName,
+				tlsPath.Child("certificate"), lsv1alpha1.APIServiceShortName,
 			))
 		}
 		if service.TLS.CertificateAuthorities.ConfigMapName != "" {
 			warnings = append(warnings, fmt.Sprintf(
 				"%s is ignored: it is only supported in the TLS options of the `%s` Service",
-				tlsPath.Child("certificateAuthorities"), apiServiceName,
+				tlsPath.Child("certificateAuthorities"), lsv1alpha1.APIServiceShortName,
 			))
 		}
 		selfSigned := service.TLS.SelfSignedCertificate
@@ -205,7 +203,7 @@ func servicesTLSWarnings(l *lsv1alpha1.Logstash) []string {
 				// kept under 256 characters, the length at which the API server may truncate a warning
 				"%s is used only if the `tls.certificate` Secret of the `%s` Service contains a CA (`ca.crt`, `ca.key`). "+
 					"It is ignored if this Secret contains a certificate (`tls.crt`, `tls.key`)",
-				sansPath, apiServiceName,
+				sansPath, lsv1alpha1.APIServiceShortName,
 			))
 		}
 	}

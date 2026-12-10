@@ -9,9 +9,12 @@ import (
 )
 
 const (
-	apiServiceSuffix = "api"
-	configSuffix     = "config"
-	pipelineSuffix   = "pipeline"
+	// APIServiceShortName is the name of the Logstash API Service in spec.services.
+	// It is also the suffix of the name of the Kubernetes Service of the Logstash API.
+	APIServiceShortName = "api"
+
+	configSuffix   = "config"
+	pipelineSuffix = "pipeline"
 )
 
 // Namer is a Namer that is configured with the defaults for resources related to a Logstash resource.
@@ -29,7 +32,7 @@ func Name(name string) string {
 
 // APIServiceName returns the name of the HTTP service for a given Logstash name.
 func APIServiceName(name string) string {
-	return Namer.Suffix(name, apiServiceSuffix)
+	return Namer.Suffix(name, APIServiceShortName)
 }
 
 func UserServiceName(deployName string, name string) string {
