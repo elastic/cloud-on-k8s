@@ -180,12 +180,17 @@ func certificateTLSOptions(logstash logstashv1alpha1.Logstash) commonv1.TLSOptio
 
 // certificateServices returns the Services whose DNS names and IP addresses are added to the shared certificate:
 // the API Service first, then the other Services for which the self-signed certificate is not disabled, in the order of the spec.
+// The API Service is not included if TLS is disabled for it: the API server then uses HTTP, and a change of this
+// Service must not issue a new certificate.
 func certificateServices(logstash logstashv1alpha1.Logstash, apiSvc corev1.Service, reconciled []corev1.Service) []corev1.Service {
 	contributing := make(map[string]struct{})
 	for _, service := range logstash.CertificateContributingServices() {
 		contributing[logstashv1alpha1.UserServiceName(logstash.Name, service.Name)] = struct{}{}
 	}
-	services := []corev1.Service{apiSvc}
+	var services []corev1.Service
+	if logstash.APIServerTLSOptions().Enabled() {
+		services = append(services, apiSvc)
+	}
 	for _, svc := range reconciled {
 		if _, ok := contributing[svc.Name]; ok {
 			services = append(services, svc)

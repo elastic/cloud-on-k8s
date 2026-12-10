@@ -137,6 +137,27 @@ func Test_certificateServices(t *testing.T) {
 			reconciled: []corev1.Service{svc("ls-ls-tcp"), svc("ls-ls-disabled"), svc("ls-ls-api"), svc("ls-ls-beats")},
 			want:       []string{"ls-ls-api", "ls-ls-tcp", "ls-ls-beats"},
 		},
+		{
+			name: "API Service is not included if TLS is disabled for it",
+			services: []logstashv1alpha1.LogstashService{
+				{Name: "api", TLS: selfSignedTLS(true)},
+				{Name: "beats"},
+			},
+			reconciled: []corev1.Service{svc("ls-ls-api"), svc("ls-ls-beats")},
+			want:       []string{"ls-ls-beats"},
+		},
+		{
+			name: "API Service with a disabled self-signed certificate and a custom certificate is included",
+			services: []logstashv1alpha1.LogstashService{
+				{Name: "api", TLS: commonv1.TLSOptions{
+					SelfSignedCertificate: &commonv1.SelfSignedCertificate{Disabled: true},
+					Certificate:           commonv1.SecretRef{SecretName: "my-cert"},
+				}},
+				{Name: "beats"},
+			},
+			reconciled: []corev1.Service{svc("ls-ls-api"), svc("ls-ls-beats")},
+			want:       []string{"ls-ls-api", "ls-ls-beats"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -359,11 +380,14 @@ func Test_internalReconcile_certificate(t *testing.T) {
 				beatsService(selfSignedTLS(false, beatsSANs...)),
 			},
 			wantSecret: true,
-			wantDNSNames: slices.Concat(defaultDNSNames, []string{
+			// the names of the API Service are not in the certificate
+			wantDNSNames: []string{
+				"ls-ls-http.test.ls.local",
+				"ls-ls-http",
 				"ls-ls-beats.test.svc",
 				"ls-ls-beats.test",
 				"logstash.example.com",
-			}),
+			},
 			wantIPs:    []string{"10.11.12.13", "1.2.3.4"},
 			wantMount:  true,
 			wantUseTLS: "false",
