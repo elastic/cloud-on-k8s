@@ -7,6 +7,7 @@ package volume
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -15,12 +16,15 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	toolsevents "k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
@@ -576,7 +580,7 @@ func Test_recreateStatefulSets(t *testing.T) {
 	}
 
 	invalidEvent := func(annotation, reason string) string {
-		return fmt.Sprintf("Warning Validation Removing invalid StatefulSet recreation annotation %s: %s", annotation, reason)
+		return fmt.Sprintf("Warning Validation Removed invalid StatefulSet recreation annotation %s: %s", annotation, reason)
 	}
 	toJSON := func(sset *appsv1.StatefulSet) string {
 		b, err := json.Marshal(sset)
@@ -989,6 +993,60 @@ func init() {
 	}
 	if err := controllerutil.SetOwnerReference(&sampleEs, &pod2WithOwnerRef, clientgoscheme.Scheme); err != nil {
 		panic(err)
+	}
+}
+
+func Test_removeInvalidRecreation(t *testing.T) {
+	annotation := "elasticsearch.k8s.elastic.co/recreate-sset1"
+	es := esv1.Elasticsearch{Namespace: "ns", Name: "es", Kind: esv1.Kind,
+		Annotations: map[string]string{annotation: "{}"}}
+	tests := []struct {
+		name            string
+		patchErr        error
+		wantErr         bool
+		wantAnnotations map[string]string
+		wantEvents      []string
+	}{
+		{
+			name:            "annotation removed: Warning event emitted",
+			wantAnnotations: nil,
+			wantEvents: []string{"Warning Validation Removed invalid StatefulSet recreation annotation " +
+				annotation + ": invalid"},
+		},
+		{
+			name:            "annotation not removed: no event",
+			patchErr:        apierrors.NewConflict(schema.GroupResource{}, es.Name, errors.New("conflict")),
+			wantErr:         true,
+			wantAnnotations: es.Annotations,
+			wantEvents:      []string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			k8sClient := k8s.NewFakeClientBuilder(es.DeepCopy()).WithInterceptorFuncs(interceptor.Funcs{
+				Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					if tt.patchErr != nil {
+						return tt.patchErr
+					}
+					return c.Patch(ctx, obj, patch, opts...)
+				},
+			}).Build()
+			recorder := toolsevents.NewFakeRecorder(10)
+
+			owner := &esv1.Elasticsearch{}
+			require.NoError(t, k8sClient.Get(t.Context(), k8s.ExtractNamespacedName(&es), owner))
+			err := removeInvalidRecreation(t.Context(), k8sClient, recorder, owner, annotation, errors.New("invalid"))
+			require.Equal(t, tt.wantErr, err != nil)
+
+			var retrievedES esv1.Elasticsearch
+			require.NoError(t, k8sClient.Get(t.Context(), k8s.ExtractNamespacedName(&es), &retrievedES))
+			require.Equal(t, tt.wantAnnotations, retrievedES.Annotations)
+			events := make([]string, 0, len(recorder.Events))
+			for len(recorder.Events) > 0 {
+				events = append(events, <-recorder.Events)
+			}
+			require.Equal(t, tt.wantEvents, events)
+		})
 	}
 }
 

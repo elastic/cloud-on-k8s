@@ -352,10 +352,13 @@ func removeInvalidRecreation(
 	annotation string,
 	reason error,
 ) error {
-	msg := fmt.Sprintf("Removing invalid StatefulSet recreation annotation %s: %s", annotation, reason.Error())
+	if err := k8s.PatchAnnotations(ctx, k8sClient, owner, nil, annotation); err != nil {
+		return err
+	}
+	msg := fmt.Sprintf("Removed invalid StatefulSet recreation annotation %s: %s", annotation, reason.Error())
 	ulog.FromContext(ctx).Info(msg, "namespace", owner.GetNamespace(), "name", owner.GetName())
 	k8s.EmitEvent(recorder, owner, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionValidation, msg)
-	return k8s.PatchAnnotations(ctx, k8sClient, owner, nil, annotation)
+	return nil
 }
 
 // StatefulSetOwnership describes the StatefulSets of an owner resource.

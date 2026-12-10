@@ -287,7 +287,7 @@ func Test_RecreateStatefulSets(t *testing.T) {
 			name:   "StatefulSet labelled with another Logstash resource: annotation removed, nothing created",
 			ls:     withAnnotation(ls(), "logstash.k8s.elastic.co/recreate-ls-ls", toJSON(ssetOf(otherLS))),
 			wantLS: ls(),
-			wantEvents: []string{"Warning Validation Removing invalid StatefulSet recreation annotation " +
+			wantEvents: []string{"Warning Validation Removed invalid StatefulSet recreation annotation " +
 				"logstash.k8s.elastic.co/recreate-ls-ls: StatefulSet label logstash.k8s.elastic.co/name does not match the name of the resource"},
 		},
 		{
@@ -296,7 +296,7 @@ func Test_RecreateStatefulSets(t *testing.T) {
 				Namespace: "ns", Name: "other-ls", Labels: lsLabels(),
 			})),
 			wantLS: ls(),
-			wantEvents: []string{"Warning Validation Removing invalid StatefulSet recreation annotation " +
+			wantEvents: []string{"Warning Validation Removed invalid StatefulSet recreation annotation " +
 				"logstash.k8s.elastic.co/recreate-other-ls: StatefulSet name does not follow the naming scheme of the resource"},
 		},
 	}

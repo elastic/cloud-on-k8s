@@ -108,14 +108,14 @@ func Test_recreateStatefulSets(t *testing.T) {
 			name:   "StatefulSet name of another cluster: annotation removed, nothing created",
 			es:     withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-other-es-default", toJSON(ssetOf("es", "other-es-default"))),
 			wantES: es(),
-			wantEvents: []string{"Warning Validation Removing invalid StatefulSet recreation annotation " +
+			wantEvents: []string{"Warning Validation Removed invalid StatefulSet recreation annotation " +
 				"elasticsearch.k8s.elastic.co/recreate-other-es-default: StatefulSet name does not follow the naming scheme of the resource"},
 		},
 		{
 			name:   "StatefulSet labelled with another cluster: annotation removed, nothing created",
 			es:     withAnnotation(es(), "elasticsearch.k8s.elastic.co/recreate-es-es-default", toJSON(ssetOf("other", "es-es-default"))),
 			wantES: es(),
-			wantEvents: []string{"Warning Validation Removing invalid StatefulSet recreation annotation " +
+			wantEvents: []string{"Warning Validation Removed invalid StatefulSet recreation annotation " +
 				"elasticsearch.k8s.elastic.co/recreate-es-es-default: StatefulSet label elasticsearch.k8s.elastic.co/cluster-name " +
 				"does not match the name of the resource"},
 		},
