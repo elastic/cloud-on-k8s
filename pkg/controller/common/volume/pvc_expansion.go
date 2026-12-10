@@ -63,10 +63,26 @@ func HandleVolumeExpansion(
 
 	// schedule the StatefulSet for recreation if needed
 	if needsRecreate(expectedSset, actualSset) {
+		// only a StatefulSet controlled by the owner is recreated: adopt it first, annotate at the next reconciliation
+		if !metav1.IsControlledBy(&actualSset, owner) {
+			return true, adoptStatefulSet(ctx, k8sClient, owner, actualSset)
+		}
 		return true, annotateForRecreation(ctx, k8sClient, owner, actualSset, expectedSset.Spec.VolumeClaimTemplates)
 	}
 
 	return false, nil
+}
+
+// adoptStatefulSet sets the owner as the controller of the StatefulSet. Other owner references are kept.
+func adoptStatefulSet(ctx context.Context, k8sClient k8s.Client, owner client.Object, actualSset appsv1.StatefulSet) error {
+	gvk, err := apiutil.GVKForObject(owner, scheme.Scheme)
+	if err != nil {
+		return err
+	}
+	ulog.FromContext(ctx).Info("Setting the controller reference of the StatefulSet before its re-creation to account for PVC resize",
+		"namespace", owner.GetNamespace(), "name", owner.GetName(), "statefulset_name", actualSset.Name)
+	k8s.OverrideControllerReference(&actualSset, *metav1.NewControllerRef(owner, gvk))
+	return k8sClient.Update(ctx, &actualSset)
 }
 
 // ResizePVCs updates the spec of all existing PVCs whose storage requests can be expanded,

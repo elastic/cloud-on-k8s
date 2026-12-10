@@ -73,6 +73,10 @@ func withStorageReq(claim corev1.PersistentVolumeClaim, size string) corev1.Pers
 }
 
 func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
+	es := esv1.Elasticsearch{
+		Namespace: "ns", Name: "es", UID: "es-uid",
+		Kind: esv1.Kind,
+	}
 	sset := appsv1.StatefulSet{
 		Namespace: "ns", Name: "sample-sset",
 		Labels: map[string]string{label.ClusterNameLabelName: "es"},
@@ -81,8 +85,15 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{sampleClaim},
 		},
 	}
+	require.NoError(t, controllerutil.SetControllerReference(&es, &sset, clientgoscheme.Scheme))
 	resizedSset := *sset.DeepCopy()
 	resizedSset.Spec.VolumeClaimTemplates[0].Spec.Resources.Requests[corev1.ResourceStorage] = resource.MustParse("3Gi")
+	// StatefulSet without controller reference
+	uncontrolledSset := *sset.DeepCopy()
+	uncontrolledSset.OwnerReferences = nil
+	// StatefulSet controlled by a previous owner with the same name
+	previouslyControlledSset := *sset.DeepCopy()
+	previouslyControlledSset.OwnerReferences[0].UID = "previous-es-uid"
 	pvcsWithSize := func(size ...string) []corev1.PersistentVolumeClaim {
 		pvcs := make([]corev1.PersistentVolumeClaim, 0, len(size))
 		for i, s := range size {
@@ -107,12 +118,13 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 		validateStorageClass bool
 	}
 	tests := []struct {
-		name         string
-		args         args
-		runtimeObjs  []client.Object
-		expectedPVCs []corev1.PersistentVolumeClaim
-		wantErr      bool
-		wantRecreate bool
+		name           string
+		args           args
+		runtimeObjs    []client.Object
+		expectedPVCs   []corev1.PersistentVolumeClaim
+		wantErr        bool
+		wantRecreate   bool
+		wantAnnotation bool
 	}{
 		{
 			name: "no pvc to resize",
@@ -132,9 +144,34 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 				actualSset:           sset,
 				validateStorageClass: true,
 			},
-			runtimeObjs:  append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
-			expectedPVCs: pvcsWithSize("3Gi", "3Gi", "3Gi"),
-			wantRecreate: true,
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: true,
+		},
+		{
+			name: "StatefulSet without controller reference: set the controller reference before annotating",
+			args: args{
+				expectedSset:         resizedSset,
+				actualSset:           uncontrolledSset,
+				validateStorageClass: true,
+			},
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: false,
+		},
+		{
+			name: "StatefulSet controlled by a previous owner: replace the controller reference before annotating",
+			args: args{
+				expectedSset:         resizedSset,
+				actualSset:           previouslyControlledSset,
+				validateStorageClass: true,
+			},
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: false,
 		},
 		{
 			name: "2 pvcs left to resize",
@@ -143,9 +180,10 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 				actualSset:           sset,
 				validateStorageClass: true,
 			},
-			runtimeObjs:  append(pvcPtrs(pvcsWithSize("3Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
-			expectedPVCs: pvcsWithSize("3Gi", "3Gi", "3Gi"),
-			wantRecreate: true,
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("3Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: true,
 		},
 		{
 			name: "one pvc is missing: resize what's there, don't error out",
@@ -154,9 +192,10 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 				actualSset:           sset,
 				validateStorageClass: true,
 			},
-			runtimeObjs:  append(pvcPtrs(pvcsWithSize("3Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
-			expectedPVCs: pvcsWithSize("3Gi", "3Gi"),
-			wantRecreate: true,
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("3Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: true,
 		},
 		{
 			name: "storage decrease is not supported: error out",
@@ -188,22 +227,21 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 				actualSset:           sset,
 				validateStorageClass: false,
 			},
-			runtimeObjs:  append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), &sampleStorageClass), // no expansion
-			expectedPVCs: pvcsWithSize("3Gi", "3Gi", "3Gi"),                                       // still resized
-			wantRecreate: true,
-			wantErr:      false,
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), &sampleStorageClass), // no expansion
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),                                       // still resized
+			wantRecreate:   true,
+			wantAnnotation: true,
+			wantErr:        false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			es := esv1.Elasticsearch{
-				Namespace: "ns", Name: "es",
-				Kind: esv1.Kind,
-			}
-
-			k8sClient := k8s.NewFakeClient(append(tt.runtimeObjs, &es)...)
-			recreate, err := HandleVolumeExpansion(context.Background(), k8sClient, &es,
-				tt.args.expectedSset, tt.args.actualSset, tt.args.validateStorageClass)
+			es := es.DeepCopy()
+			k8sClient := k8s.NewFakeClient(append(tt.runtimeObjs, es, tt.args.actualSset.DeepCopy())...)
+			var actualSset appsv1.StatefulSet
+			require.NoError(t, k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&tt.args.actualSset), &actualSset))
+			recreate, err := HandleVolumeExpansion(context.Background(), k8sClient, es,
+				tt.args.expectedSset, actualSset, tt.args.validateStorageClass)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("handleVolumeExpansion() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -218,13 +256,19 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 				comparison.RequireEqual(t, &tt.expectedPVCs[i], &pvcs.Items[i])
 			}
 
-			// Elasticsearch should be annotated with the sset to recreate
+			// the StatefulSet should be controlled by Elasticsearch
+			var retrievedSset appsv1.StatefulSet
+			require.NoError(t, k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&actualSset), &retrievedSset))
+			require.True(t, metav1.IsControlledBy(&retrievedSset, es))
+			require.Len(t, retrievedSset.OwnerReferences, 1)
+
+			// Elasticsearch should be annotated with the sset to recreate, unless it was adopted first
 			var retrievedES esv1.Elasticsearch
-			err = k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&es), &retrievedES)
+			err = k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(es), &retrievedES)
 			require.NoError(t, err)
-			if tt.wantRecreate {
+			if tt.wantAnnotation {
 				require.Len(t, retrievedES.Annotations, 1)
-				wantUpdatedSset := tt.args.actualSset.DeepCopy()
+				wantUpdatedSset := actualSset.DeepCopy()
 				// should have the expected claims
 				wantUpdatedSset.Spec.VolumeClaimTemplates = tt.args.expectedSset.Spec.VolumeClaimTemplates
 
@@ -252,6 +296,10 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 }
 
 func Test_handleVolumeExpansionLogstash(t *testing.T) {
+	ls := logstashv1alpha1.Logstash{
+		Namespace: "ns", Name: "ls", UID: "ls-uid",
+		Kind: logstashv1alpha1.Kind,
+	}
 	sset := appsv1.StatefulSet{
 		Namespace: "ns", Name: "sample-sset",
 		Labels: map[string]string{lslabels.NameLabelName: "ls"},
@@ -260,8 +308,15 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{sampleClaim},
 		},
 	}
+	require.NoError(t, controllerutil.SetControllerReference(&ls, &sset, clientgoscheme.Scheme))
 	resizedSset := *sset.DeepCopy()
 	resizedSset.Spec.VolumeClaimTemplates[0].Spec.Resources.Requests[corev1.ResourceStorage] = resource.MustParse("3Gi")
+	// StatefulSet without controller reference
+	uncontrolledSset := *sset.DeepCopy()
+	uncontrolledSset.OwnerReferences = nil
+	// StatefulSet controlled by a previous owner with the same name
+	previouslyControlledSset := *sset.DeepCopy()
+	previouslyControlledSset.OwnerReferences[0].UID = "previous-ls-uid"
 	pvcsWithSize := func(size ...string) []corev1.PersistentVolumeClaim {
 		pvcs := make([]corev1.PersistentVolumeClaim, 0, len(size))
 		for i, s := range size {
@@ -286,12 +341,13 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 		validateStorageClass bool
 	}
 	tests := []struct {
-		name         string
-		args         args
-		runtimeObjs  []client.Object
-		expectedPVCs []corev1.PersistentVolumeClaim
-		wantErr      bool
-		wantRecreate bool
+		name           string
+		args           args
+		runtimeObjs    []client.Object
+		expectedPVCs   []corev1.PersistentVolumeClaim
+		wantErr        bool
+		wantRecreate   bool
+		wantAnnotation bool
 	}{
 		{
 			name: "no pvc to resize",
@@ -311,9 +367,34 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 				actualSset:           sset,
 				validateStorageClass: true,
 			},
-			runtimeObjs:  append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
-			expectedPVCs: pvcsWithSize("3Gi", "3Gi", "3Gi"),
-			wantRecreate: true,
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: true,
+		},
+		{
+			name: "StatefulSet without controller reference: set the controller reference before annotating",
+			args: args{
+				expectedSset:         resizedSset,
+				actualSset:           uncontrolledSset,
+				validateStorageClass: true,
+			},
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: false,
+		},
+		{
+			name: "StatefulSet controlled by a previous owner: replace the controller reference before annotating",
+			args: args{
+				expectedSset:         resizedSset,
+				actualSset:           previouslyControlledSset,
+				validateStorageClass: true,
+			},
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: false,
 		},
 		{
 			name: "2 pvcs left to resize",
@@ -322,9 +403,10 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 				actualSset:           sset,
 				validateStorageClass: true,
 			},
-			runtimeObjs:  append(pvcPtrs(pvcsWithSize("3Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
-			expectedPVCs: pvcsWithSize("3Gi", "3Gi", "3Gi"),
-			wantRecreate: true,
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("3Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: true,
 		},
 		{
 			name: "one pvc is missing: resize what's there, don't error out",
@@ -333,9 +415,10 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 				actualSset:           sset,
 				validateStorageClass: true,
 			},
-			runtimeObjs:  append(pvcPtrs(pvcsWithSize("3Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
-			expectedPVCs: pvcsWithSize("3Gi", "3Gi"),
-			wantRecreate: true,
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("3Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: true,
 		},
 		{
 			name: "storage decrease is not supported: error out",
@@ -367,20 +450,21 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 				actualSset:           sset,
 				validateStorageClass: false,
 			},
-			runtimeObjs:  append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), &sampleStorageClass), // no expansion
-			expectedPVCs: pvcsWithSize("3Gi", "3Gi", "3Gi"),                                       // still resized
-			wantRecreate: true,
-			wantErr:      false,
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), &sampleStorageClass), // no expansion
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),                                       // still resized
+			wantRecreate:   true,
+			wantAnnotation: true,
+			wantErr:        false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ls := logstashv1alpha1.Logstash{
-				Namespace: "ns", Name: "ls",
-				Kind: logstashv1alpha1.Kind}
-			k8sClient := k8s.NewFakeClient(append(tt.runtimeObjs, &ls)...)
-			recreate, err := HandleVolumeExpansion(context.Background(), k8sClient, &ls,
-				tt.args.expectedSset, tt.args.actualSset, tt.args.validateStorageClass)
+			ls := ls.DeepCopy()
+			k8sClient := k8s.NewFakeClient(append(tt.runtimeObjs, ls, tt.args.actualSset.DeepCopy())...)
+			var actualSset appsv1.StatefulSet
+			require.NoError(t, k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&tt.args.actualSset), &actualSset))
+			recreate, err := HandleVolumeExpansion(context.Background(), k8sClient, ls,
+				tt.args.expectedSset, actualSset, tt.args.validateStorageClass)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("handleVolumeExpansion() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -395,13 +479,19 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 				comparison.RequireEqual(t, &tt.expectedPVCs[i], &pvcs.Items[i])
 			}
 
-			// Logstash should be annotated with the sset to recreate
+			// the StatefulSet should be controlled by Logstash
+			var retrievedSset appsv1.StatefulSet
+			require.NoError(t, k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&actualSset), &retrievedSset))
+			require.True(t, metav1.IsControlledBy(&retrievedSset, ls))
+			require.Len(t, retrievedSset.OwnerReferences, 1)
+
+			// Logstash should be annotated with the sset to recreate, unless it was adopted first
 			var retrievedLS logstashv1alpha1.Logstash
-			err = k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&ls), &retrievedLS)
+			err = k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(ls), &retrievedLS)
 			require.NoError(t, err)
-			if tt.wantRecreate {
+			if tt.wantAnnotation {
 				require.Len(t, retrievedLS.Annotations, 1)
-				wantUpdatedSset := tt.args.actualSset.DeepCopy()
+				wantUpdatedSset := actualSset.DeepCopy()
 				// should have the expected claims
 				wantUpdatedSset.Spec.VolumeClaimTemplates = tt.args.expectedSset.Spec.VolumeClaimTemplates
 

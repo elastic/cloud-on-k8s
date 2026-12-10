@@ -53,6 +53,11 @@ func withStorageReq(claim corev1.PersistentVolumeClaim, size string) corev1.Pers
 }
 
 func Test_handleVolumeExpansion(t *testing.T) {
+	controllerscheme.SetupScheme()
+	ls := logstashv1alpha1.Logstash{
+		Namespace: "ns", Name: "ls", UID: "ls-uid",
+		Kind: logstashv1alpha1.Kind,
+	}
 	sset := appsv1.StatefulSet{
 		Namespace: "ns", Name: "sample-sset",
 		Spec: appsv1.StatefulSetSpec{
@@ -60,6 +65,7 @@ func Test_handleVolumeExpansion(t *testing.T) {
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{sampleClaim},
 		},
 	}
+	require.NoError(t, controllerutil.SetControllerReference(&ls, &sset, clientgoscheme.Scheme))
 	resizedSset := *sset.DeepCopy()
 	resizedSset.Spec.VolumeClaimTemplates[0].Spec.Resources.Requests[corev1.ResourceStorage] = resource.MustParse("3Gi")
 	pvcsWithSize := func(size ...string) []corev1.PersistentVolumeClaim {
@@ -175,12 +181,11 @@ func Test_handleVolumeExpansion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ls := logstashv1alpha1.Logstash{
-				Namespace: "ns", Name: "ls",
-				Kind: logstashv1alpha1.Kind}
-			k8sClient := k8s.NewFakeClient(append(tt.runtimeObjs, &ls)...)
+			k8sClient := k8s.NewFakeClient(append(tt.runtimeObjs, ls.DeepCopy(), tt.args.actualSset.DeepCopy())...)
+			var actualSset appsv1.StatefulSet
+			require.NoError(t, k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&tt.args.actualSset), &actualSset))
 			recreate, err := HandleVolumeExpansion(context.Background(), k8sClient, ls,
-				tt.args.expectedSset, tt.args.actualSset, tt.args.validateStorageClass)
+				tt.args.expectedSset, actualSset, tt.args.validateStorageClass)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("handleVolumeExpansion() error = %v, wantErr %v", err, tt.wantErr)
 			}
