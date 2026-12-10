@@ -17,8 +17,8 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
-// recreateStatefulSets recreates the StatefulSets of the cluster stored in recreation annotations. es is updated
-// when annotations are removed, so that later patches in the same reconciliation do not conflict.
+// recreateStatefulSets recreates the StatefulSets of the cluster stored in recreation annotations.
+// es is updated with the removed annotations.
 func recreateStatefulSets(ctx context.Context, k8sclient k8s.Client, recorder toolsevents.EventRecorder, es *esv1.Elasticsearch) (int, error) {
 	return volume.RecreateStatefulSets(ctx, k8sclient, recorder, es, volume.StatefulSetOwnership{
 		OwnerNameLabel:            label.ClusterNameLabelName,

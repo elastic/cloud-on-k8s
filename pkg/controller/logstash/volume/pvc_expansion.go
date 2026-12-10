@@ -16,8 +16,8 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
-// RecreateStatefulSets recreates the StatefulSet of the Logstash resource stored in recreation annotations. ls is
-// updated when annotations are removed, so that later patches in the same reconciliation do not conflict.
+// RecreateStatefulSets recreates the StatefulSet of the Logstash resource stored in recreation annotations.
+// ls is updated with the removed annotations.
 func RecreateStatefulSets(ctx context.Context, k8sclient k8s.Client, recorder toolsevents.EventRecorder, ls *logstashv1alpha1.Logstash) (int, error) {
 	return commonvolume.RecreateStatefulSets(ctx, k8sclient, recorder, ls, commonvolume.StatefulSetOwnership{
 		OwnerNameLabel:       labels.NameLabelName,
