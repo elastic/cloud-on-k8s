@@ -387,23 +387,23 @@ func parseRecreation(
 ) (appsv1.StatefulSet, error) {
 	var toRecreate appsv1.StatefulSet
 	if err := json.Unmarshal([]byte(value), &toRecreate); err != nil {
-		return toRecreate, errors.New("annotation value is not a valid StatefulSet")
+		return appsv1.StatefulSet{}, errors.New("annotation value is not a valid StatefulSet")
 	}
 	if toRecreate.Namespace != owner.GetNamespace() {
-		return toRecreate, fmt.Errorf("StatefulSet namespace does not match the namespace %q of the resource", owner.GetNamespace())
+		return appsv1.StatefulSet{}, fmt.Errorf("StatefulSet namespace does not match the namespace %q of the resource", owner.GetNamespace())
 	}
 	expectedName, ok := strings.CutPrefix(annotation, getRecreateStatefulSetAnnotationPrefix(ownerKind))
 	if !ok || expectedName == "" {
-		return toRecreate, errors.New("annotation key has no StatefulSet name")
+		return appsv1.StatefulSet{}, errors.New("annotation key has no StatefulSet name")
 	}
 	if toRecreate.Name != expectedName {
-		return toRecreate, errors.New("StatefulSet name does not match the annotation key")
+		return appsv1.StatefulSet{}, errors.New("StatefulSet name does not match the annotation key")
 	}
 	if !ownership.IsOwnedName(expectedName) {
-		return toRecreate, errors.New("StatefulSet name does not follow the naming scheme of the resource")
+		return appsv1.StatefulSet{}, errors.New("StatefulSet name does not follow the naming scheme of the resource")
 	}
 	if toRecreate.Labels[ownership.OwnerNameLabel] != owner.GetName() {
-		return toRecreate, fmt.Errorf("StatefulSet label %s does not match the name of the resource", ownership.OwnerNameLabel)
+		return appsv1.StatefulSet{}, fmt.Errorf("StatefulSet label %s does not match the name of the resource", ownership.OwnerNameLabel)
 	}
 	return toRecreate, nil
 }
