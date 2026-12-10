@@ -197,7 +197,7 @@ func RecreateStatefulSets(
 	}
 	ownerKind := gvk.Kind
 	log := ulog.FromContext(ctx)
-	recreateList, err := recreateAnnotations(owner, ownerKind)
+	recreateList, err := recreationAnnotations(owner, ownerKind)
 	if err != nil {
 		return 0, err
 	}
@@ -499,8 +499,8 @@ func namespacedNameFromObject(owner client.Object) types.NamespacedName {
 	return types.NamespacedName{Name: name, Namespace: namespace}
 }
 
-// recreateAnnotations returns the StatefulSet recreation annotations of the parent component resource.
-func recreateAnnotations(owner client.Object, ownerKind string) (map[string]string, error) {
+// recreationAnnotations returns the StatefulSet recreation annotations of the parent component resource.
+func recreationAnnotations(owner client.Object, ownerKind string) (map[string]string, error) {
 	accessor := meta.NewAccessor()
 	annotations, err := accessor.Annotations(owner)
 	if err != nil {

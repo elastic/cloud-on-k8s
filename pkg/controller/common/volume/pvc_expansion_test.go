@@ -280,7 +280,7 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 				gvk, err := apiutil.GVKForObject(&retrievedES, clientgoscheme.Scheme)
 				require.NoError(t, err)
 				annotation := "elasticsearch.k8s.elastic.co/recreate-" + tt.args.actualSset.Name
-				annotations, err := recreateAnnotations(&retrievedES, gvk.Kind)
+				annotations, err := recreationAnnotations(&retrievedES, gvk.Kind)
 				require.NoError(t, err)
 				require.Len(t, annotations, 1)
 				ownership := StatefulSetOwnership{
@@ -503,7 +503,7 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 				gvk, err := apiutil.GVKForObject(&retrievedLS, clientgoscheme.Scheme)
 				require.NoError(t, err)
 				annotation := "logstash.k8s.elastic.co/recreate-" + tt.args.actualSset.Name
-				annotations, err := recreateAnnotations(&retrievedLS, gvk.Kind)
+				annotations, err := recreationAnnotations(&retrievedLS, gvk.Kind)
 				require.NoError(t, err)
 				require.Len(t, annotations, 1)
 				ownership := StatefulSetOwnership{
