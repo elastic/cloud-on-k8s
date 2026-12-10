@@ -41,6 +41,7 @@ func HandleVolumeExpansion(
 	ctx context.Context,
 	k8sClient k8s.Client,
 	owner client.Object,
+	ownership StatefulSetOwnership,
 	expectedSset appsv1.StatefulSet,
 	actualSset appsv1.StatefulSet,
 	validateStorageClass bool,
@@ -67,7 +68,7 @@ func HandleVolumeExpansion(
 		if !metav1.IsControlledBy(&actualSset, owner) {
 			return true, adoptStatefulSet(ctx, k8sClient, owner, actualSset)
 		}
-		return true, annotateForRecreation(ctx, k8sClient, owner, actualSset, expectedSset.Spec.VolumeClaimTemplates)
+		return true, annotateForRecreation(ctx, k8sClient, owner, ownership, actualSset, expectedSset.Spec.VolumeClaimTemplates)
 	}
 
 	return false, nil
@@ -131,10 +132,13 @@ func resizePVCs(
 
 // AnnotateForRecreation stores the StatefulSet spec with updated storage requirements
 // in an annotation of the owning resource, to be recreated at the next reconciliation.
+// The owner labels are set on the stored StatefulSet: the actual one is not reconciled while its recreation is
+// pending, so stale labels would fail the annotation validation at every reconciliation.
 func annotateForRecreation(
 	ctx context.Context,
 	k8sClient k8s.Client,
 	owner client.Object,
+	ownership StatefulSetOwnership,
 	actualSset appsv1.StatefulSet,
 	expectedClaims []corev1.PersistentVolumeClaim,
 ) error {
@@ -144,6 +148,7 @@ func annotateForRecreation(
 		"namespace", namespacedName.Namespace, "name", namespacedName.Name, "statefulset_name", actualSset.Name)
 
 	actualSset.Spec.VolumeClaimTemplates = expectedClaims
+	setOwnerLabels(owner, ownership, &actualSset)
 	asJSON, err := json.Marshal(actualSset)
 	if err != nil {
 		return err

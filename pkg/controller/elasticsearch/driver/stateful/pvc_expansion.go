@@ -20,12 +20,17 @@ import (
 // recreateStatefulSets recreates the StatefulSets of the cluster stored in recreation annotations.
 // es is updated with the removed annotations.
 func recreateStatefulSets(ctx context.Context, k8sclient k8s.Client, recorder toolsevents.EventRecorder, es *esv1.Elasticsearch) (int, error) {
-	return volume.RecreateStatefulSets(ctx, k8sclient, recorder, es, volume.StatefulSetOwnership{
+	return volume.RecreateStatefulSets(ctx, k8sclient, recorder, es, statefulSetOwnership(*es))
+}
+
+// statefulSetOwnership describes the StatefulSets of the cluster.
+func statefulSetOwnership(es esv1.Elasticsearch) volume.StatefulSetOwnership {
+	return volume.StatefulSetOwnership{
 		OwnerNameLabel:            label.ClusterNameLabelName,
 		StatefulSetNameLabel:      label.StatefulSetNameLabelName,
 		StatefulSetNameInSelector: true,
 		IsOwnedName:               isStatefulSetNameOf(es.Name),
-	})
+	}
 }
 
 // isStatefulSetNameOf returns a predicate matching the StatefulSet names of the cluster: <cluster name>-es-<nodeSet name>.
@@ -40,5 +45,5 @@ func isStatefulSetNameOf(esName string) func(string) bool {
 
 func handleVolumeExpansion(ctx context.Context, k8sClient k8s.Client, es esv1.Elasticsearch, expectedSset appsv1.StatefulSet,
 	actualSset appsv1.StatefulSet, validateStorageClass bool) (bool, error) {
-	return volume.HandleVolumeExpansion(ctx, k8sClient, &es, expectedSset, actualSset, validateStorageClass)
+	return volume.HandleVolumeExpansion(ctx, k8sClient, &es, statefulSetOwnership(es), expectedSset, actualSset, validateStorageClass)
 }

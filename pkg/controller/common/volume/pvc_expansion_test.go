@@ -98,6 +98,15 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 	// StatefulSet controlled by a previous owner with the same name
 	previouslyControlledSset := *sset.DeepCopy()
 	previouslyControlledSset.OwnerReferences[0].UID = "previous-es-uid"
+	// StatefulSet with a stale owner name label
+	staleLabelSset := *sset.DeepCopy()
+	staleLabelSset.Labels[label.ClusterNameLabelName] = "stale"
+	ownership := StatefulSetOwnership{
+		OwnerNameLabel:            label.ClusterNameLabelName,
+		StatefulSetNameLabel:      label.StatefulSetNameLabelName,
+		StatefulSetNameInSelector: true,
+		IsOwnedName:               func(ssetName string) bool { return ssetName == sset.Name },
+	}
 	pvcsWithSize := func(size ...string) []corev1.PersistentVolumeClaim {
 		pvcs := make([]corev1.PersistentVolumeClaim, 0, len(size))
 		for i, s := range size {
@@ -146,6 +155,18 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 			args: args{
 				expectedSset:         resizedSset,
 				actualSset:           sset,
+				validateStorageClass: true,
+			},
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: true,
+		},
+		{
+			name: "StatefulSet with a stale owner name label: annotated with the owner labels",
+			args: args{
+				expectedSset:         resizedSset,
+				actualSset:           staleLabelSset,
 				validateStorageClass: true,
 			},
 			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
@@ -244,7 +265,7 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 			k8sClient := k8s.NewFakeClient(append(tt.runtimeObjs, es, tt.args.actualSset.DeepCopy())...)
 			var actualSset appsv1.StatefulSet
 			require.NoError(t, k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&tt.args.actualSset), &actualSset))
-			recreate, err := HandleVolumeExpansion(context.Background(), k8sClient, es,
+			recreate, err := HandleVolumeExpansion(context.Background(), k8sClient, es, ownership,
 				tt.args.expectedSset, actualSset, tt.args.validateStorageClass)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("handleVolumeExpansion() error = %v, wantErr %v", err, tt.wantErr)
@@ -275,6 +296,8 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 				wantUpdatedSset := actualSset.DeepCopy()
 				// should have the expected claims
 				wantUpdatedSset.Spec.VolumeClaimTemplates = tt.args.expectedSset.Spec.VolumeClaimTemplates
+				// should have the owner labels
+				setOwnerLabels(es, ownership, wantUpdatedSset)
 
 				// the annotation written by the operator must be accepted when parsed back
 				gvk, err := apiutil.GVKForObject(&retrievedES, clientgoscheme.Scheme)
@@ -283,12 +306,6 @@ func Test_handleVolumeExpansionElasticsearch(t *testing.T) {
 				annotations, err := recreationAnnotations(&retrievedES, gvk.Kind)
 				require.NoError(t, err)
 				require.Len(t, annotations, 1)
-				ownership := StatefulSetOwnership{
-					OwnerNameLabel:            label.ClusterNameLabelName,
-					StatefulSetNameLabel:      label.StatefulSetNameLabelName,
-					StatefulSetNameInSelector: true,
-					IsOwnedName:               func(ssetName string) bool { return ssetName == sset.Name },
-				}
 				toRecreate, err := parseRecreation(&retrievedES, gvk.Kind, ownership, annotation, annotations[annotation])
 				require.NoError(t, err)
 				require.Equal(t, *wantUpdatedSset, toRecreate)
@@ -321,6 +338,14 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 	// StatefulSet controlled by a previous owner with the same name
 	previouslyControlledSset := *sset.DeepCopy()
 	previouslyControlledSset.OwnerReferences[0].UID = "previous-ls-uid"
+	// StatefulSet without the owner name label
+	missingLabelSset := *sset.DeepCopy()
+	missingLabelSset.Labels = nil
+	ownership := StatefulSetOwnership{
+		OwnerNameLabel:       lslabels.NameLabelName,
+		StatefulSetNameLabel: lslabels.StatefulSetNameLabelName,
+		IsOwnedName:          func(ssetName string) bool { return ssetName == sset.Name },
+	}
 	pvcsWithSize := func(size ...string) []corev1.PersistentVolumeClaim {
 		pvcs := make([]corev1.PersistentVolumeClaim, 0, len(size))
 		for i, s := range size {
@@ -369,6 +394,18 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 			args: args{
 				expectedSset:         resizedSset,
 				actualSset:           sset,
+				validateStorageClass: true,
+			},
+			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
+			expectedPVCs:   pvcsWithSize("3Gi", "3Gi", "3Gi"),
+			wantRecreate:   true,
+			wantAnnotation: true,
+		},
+		{
+			name: "StatefulSet without the owner name label: annotated with the owner labels",
+			args: args{
+				expectedSset:         resizedSset,
+				actualSset:           missingLabelSset,
 				validateStorageClass: true,
 			},
 			runtimeObjs:    append(pvcPtrs(pvcsWithSize("1Gi", "1Gi", "1Gi")), withVolumeExpansion(sampleStorageClass)),
@@ -467,7 +504,7 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 			k8sClient := k8s.NewFakeClient(append(tt.runtimeObjs, ls, tt.args.actualSset.DeepCopy())...)
 			var actualSset appsv1.StatefulSet
 			require.NoError(t, k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&tt.args.actualSset), &actualSset))
-			recreate, err := HandleVolumeExpansion(context.Background(), k8sClient, ls,
+			recreate, err := HandleVolumeExpansion(context.Background(), k8sClient, ls, ownership,
 				tt.args.expectedSset, actualSset, tt.args.validateStorageClass)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("handleVolumeExpansion() error = %v, wantErr %v", err, tt.wantErr)
@@ -498,6 +535,8 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 				wantUpdatedSset := actualSset.DeepCopy()
 				// should have the expected claims
 				wantUpdatedSset.Spec.VolumeClaimTemplates = tt.args.expectedSset.Spec.VolumeClaimTemplates
+				// should have the owner labels
+				setOwnerLabels(ls, ownership, wantUpdatedSset)
 
 				// the annotation written by the operator must be accepted when parsed back
 				gvk, err := apiutil.GVKForObject(&retrievedLS, clientgoscheme.Scheme)
@@ -506,11 +545,6 @@ func Test_handleVolumeExpansionLogstash(t *testing.T) {
 				annotations, err := recreationAnnotations(&retrievedLS, gvk.Kind)
 				require.NoError(t, err)
 				require.Len(t, annotations, 1)
-				ownership := StatefulSetOwnership{
-					OwnerNameLabel:       lslabels.NameLabelName,
-					StatefulSetNameLabel: lslabels.StatefulSetNameLabelName,
-					IsOwnedName:          func(ssetName string) bool { return ssetName == sset.Name },
-				}
 				toRecreate, err := parseRecreation(&retrievedLS, gvk.Kind, ownership, annotation, annotations[annotation])
 				require.NoError(t, err)
 				require.Equal(t, *wantUpdatedSset, toRecreate)
