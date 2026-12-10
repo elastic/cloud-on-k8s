@@ -6,6 +6,7 @@ package logstash
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -295,10 +296,10 @@ func Test_internalReconcile_certificate(t *testing.T) {
 			name:       "a Service without TLS options adds its names",
 			services:   []logstashv1alpha1.LogstashService{beatsService(commonv1.TLSOptions{})},
 			wantSecret: true,
-			wantDNSNames: append(append([]string{}, defaultDNSNames...),
+			wantDNSNames: slices.Concat(defaultDNSNames, []string{
 				"ls-ls-beats.test.svc",
 				"ls-ls-beats.test",
-			),
+			}),
 			wantIPs:    []string{"10.11.12.13"},
 			wantMount:  true,
 			wantUseTLS: "true",
@@ -315,11 +316,11 @@ func Test_internalReconcile_certificate(t *testing.T) {
 			name:       "a Service with a self-signed certificate adds its names and its SANs",
 			services:   []logstashv1alpha1.LogstashService{beatsService(selfSignedTLS(false, beatsSANs...))},
 			wantSecret: true,
-			wantDNSNames: append(append([]string{}, defaultDNSNames...),
+			wantDNSNames: slices.Concat(defaultDNSNames, []string{
 				"ls-ls-beats.test.svc",
 				"ls-ls-beats.test",
 				"logstash.example.com",
-			),
+			}),
 			wantIPs:    []string{"10.11.12.13", "1.2.3.4"},
 			wantMount:  true,
 			wantUseTLS: "true",
@@ -331,12 +332,12 @@ func Test_internalReconcile_certificate(t *testing.T) {
 				{Name: "api", TLS: selfSignedTLS(false, commonv1.SubjectAlternativeName{DNS: "api.example.com"})},
 			},
 			wantSecret: true,
-			wantDNSNames: append(append([]string{}, defaultDNSNames...),
+			wantDNSNames: slices.Concat(defaultDNSNames, []string{
 				"ls-ls-beats.test.svc",
 				"ls-ls-beats.test",
 				"api.example.com",
 				"logstash.example.com",
-			),
+			}),
 			wantIPs:    []string{"10.11.12.13", "1.2.3.4"},
 			wantMount:  true,
 			wantUseTLS: "true",
@@ -358,11 +359,11 @@ func Test_internalReconcile_certificate(t *testing.T) {
 				beatsService(selfSignedTLS(false, beatsSANs...)),
 			},
 			wantSecret: true,
-			wantDNSNames: append(append([]string{}, defaultDNSNames...),
+			wantDNSNames: slices.Concat(defaultDNSNames, []string{
 				"ls-ls-beats.test.svc",
 				"ls-ls-beats.test",
 				"logstash.example.com",
-			),
+			}),
 			wantIPs:    []string{"10.11.12.13", "1.2.3.4"},
 			wantMount:  true,
 			wantUseTLS: "false",
