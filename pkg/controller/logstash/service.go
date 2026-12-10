@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	LogstashAPIServiceName = "api"
+	LogstashAPIServiceName = logstashv1alpha1.APIServiceShortName
 )
 
 // reconcileServices reconcile Services defined in spec, return Services, the API Service, error
