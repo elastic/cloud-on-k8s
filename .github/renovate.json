@@ -215,6 +215,21 @@
         "minor"
       ],
       "enabled": false
+    },
+    {
+      "description": "Exception to the patch-only policy on the release branches",
+      "matchBaseBranches": [
+        "3.6"
+      ],
+      "matchPackageNames": [
+        "registry.access.redhat.com/ubi9/ubi-micro",
+        "registry.access.redhat.com/ubi9/ubi-minimal",
+        "golang.org/x/{/,}**"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "enabled": true
     }
   ],
   "separateMajorMinor": true
