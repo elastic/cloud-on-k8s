@@ -36,7 +36,7 @@ Each environment has a fixed set of release targets:
 
 With `--enable-vault` (the default), the OCI registry credentials are read from Vault (`docker-registry-elastic`) and kept in memory. With `--enable-vault=false`, the local Helm registry or Docker login is used (e.g. via `docker login docker.elastic.co`).
 
-Charts are pushed to dedicated OCI namespaces, separate from the `eck` and `eck-snapshots` namespaces that hold the operator container images. Each repository name equals the chart name (e.g. `docker.elastic.co/eck-charts/eck-operator:1.0.0`), which Helm requires when a chart is consumed as a dependency of another chart.
+Charts are pushed to dedicated OCI namespaces, separate from the `eck` and `eck-snapshots` namespaces that hold the operator container images. Each repository name equals the chart name (e.g. `docker.elastic.co/eck-charts/eck-operator:3.6.0`), which Helm requires when a chart is consumed as a dependency of another chart.
 
 With `--skip-oci-existing`, the releaser skips charts already in the registry and records their published digests when `--oci-charts-digests-file` is set; it does not compare them with the local charts or sign them itself. The Helm release pipeline uses those digest refs in its downstream signing step. Retry a failed release from the same commit as the failed build, otherwise the signing step signs the old content.
 
