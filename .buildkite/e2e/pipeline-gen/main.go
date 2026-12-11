@@ -59,6 +59,9 @@ var (
 	providersNoCleanup = []string{"kind", "k3d"}
 	// providers are k8s providers for which it is not possible to retrieve the kube config after cluster creation
 	providersNoRemoteConfig = []string{"kind", "k3d"}
+	// providersWithGCPWIF are k8s providers that authenticate to GCP via Buildkite Workload Identity Federation.
+	// Note: auth-gcp-wif.sh assumes gke* runs directly on the agent (not in providersInDocker) for executable token refresh.
+	providersWithGCPWIF = []string{"gke", "gke-autopilot", "ocp"}
 
 	semverRE = regexp.MustCompile(`\d*\.\d*\.\d*(-\w*)?`)
 	chars    = []rune("abcdefghijklmnopqrstuvwxyz")
@@ -222,6 +225,7 @@ type TestsSuiteRun struct {
 	Dind             bool
 	Cleanup          bool
 	RemoteKubeconfig bool
+	GCPWIF           bool
 }
 
 func newTestsSuite(groupLabel string, fixed Env, mixedLen int, mixed Env) (TestsSuiteRun, error) {
@@ -250,6 +254,7 @@ func newTestsSuite(groupLabel string, fixed Env, mixedLen int, mixed Env) (Tests
 		Dind:             slices.Contains(providersInDocker, provider),
 		Cleanup:          !slices.Contains(providersNoCleanup, provider),
 		RemoteKubeconfig: !slices.Contains(providersNoRemoteConfig, provider),
+		GCPWIF:           slices.Contains(providersWithGCPWIF, provider),
 		Env:              env,
 	}
 
@@ -333,6 +338,7 @@ func getSlugName(name string) string {
 	name = strings.ReplaceAll(name, ".", "-")
 	name = strings.ReplaceAll(name, ":", "-")
 	name = strings.ReplaceAll(name, "/", "-")
+	name = strings.ReplaceAll(name, "_", "-")
 	name = strings.ToLower(name)
 
 	// truncate
