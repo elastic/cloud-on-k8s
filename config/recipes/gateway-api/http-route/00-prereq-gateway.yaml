@@ -1,0 +1,18 @@
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: hulk                      # The name of the Gateway, referenced by the HTTPRoute
+spec:
+  gatewayClassName: traefik       # The GatewayClass of your Gateway API implementation (kubectl get gatewayclass)
+  listeners:
+  - name: https                   # The name of the listener, referenced by the HTTPRoute
+    port: 8443                    # The listener port, for Traefik it must be the port of an entry point
+    protocol: HTTPS
+    tls:
+      mode: Terminate             # Terminate TLS at the Gateway, the Gateway decrypts the requests of the clients
+      certificateRefs:
+      - name: gateway-tls         # The Secret of type kubernetes.io/tls with the certificate that the Gateway presents to clients
+    allowedRoutes:
+      namespaces:
+        from: All                 # Accept routes from all namespaces. Other values: Same (only the namespace of the Gateway), Selector (namespaces matching a label selector)

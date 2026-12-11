@@ -1,0 +1,26 @@
+# A TLSRoute is used, instead of an HTTPRoute, because the Gateway listener is in TLS Passthrough mode.
+#
+# In Passthrough mode the Gateway does not terminate TLS. It only reads the hostname that the client sends
+# unencrypted in the TLS handshake (SNI), uses it to select the backend, and forwards the encrypted stream
+# as is. The TLS session is established between the client and the Kibana Pod, which presents the
+# certificate managed by ECK, so the traffic is encrypted end to end.
+#
+# As the Gateway never sees the decrypted HTTP requests, routing is only possible on the hostname. Routing
+# or filtering on HTTP attributes such as paths and headers requires an HTTPRoute attached to a listener
+# in Terminate mode, in which case the Gateway terminates TLS and opens a new connection to the backend.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata:
+  name: hulk-kibana               # The name of the TLSRoute
+spec:
+  parentRefs:
+  - name: hulk                    # The name of the Gateway
+    # namespace: gateway-system   # The namespace of the Gateway, if different from the namespace of the TLSRoute
+    sectionName: tls-passthrough  # The name of the Gateway listener with protocol TLS and mode Passthrough
+  hostnames:
+  - kb.example.com                # The hostname used by clients, matched against the SNI of the TLS handshake
+  rules:
+  - backendRefs:
+    - name: hulk-kb-http          # The Kibana HTTP service (<kibana-name>-kb-http)
+      port: 5601                  # The port of the Kibana HTTP service
