@@ -50,13 +50,13 @@ func skipUnlessFIPSKeystoreStackVersion(t *testing.T) {
 	}
 }
 
-// skipUnlessFIPSLicenseAvailable skips when no test license is configured. Elasticsearch only allows FIPS mode with a
+// skipUnlessTestLicenseConfigured skips when no test license is configured. Elasticsearch only allows FIPS mode with a
 // Platinum, Enterprise or Trial license, and enforces it when a node joins the cluster, including when a restarted node
 // elects itself, so FIPS tests must run with an Enterprise license installed (see test.LicenseTestBuilder).
-func skipUnlessFIPSLicenseAvailable(t *testing.T) {
+func skipUnlessTestLicenseConfigured(t *testing.T) {
 	t.Helper()
 	if test.Ctx().TestLicense == "" {
-		t.Skip("Skipping test: FIPS mode requires a test license")
+		t.Skip("Skipping test: FIPS mode requires an Enterprise license and no test license is configured")
 	}
 }
 
@@ -77,7 +77,7 @@ func skipUnlessStackConfigPolicySupported(t *testing.T) {
 
 func TestFIPSKeystoreManagedResources(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
-	skipUnlessFIPSLicenseAvailable(t)
+	skipUnlessTestLicenseConfigured(t)
 	k := test.NewK8sClientOrFatal()
 	b := elasticsearch.NewBuilder("test-fips-ks-managed").
 		WithESMasterDataNodes(1, elasticsearch.DefaultResources).
@@ -104,7 +104,7 @@ func TestFIPSKeystoreManagedResources(t *testing.T) {
 
 func TestFIPSKeystoreUserOverrideSkipsManagement(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
-	skipUnlessFIPSLicenseAvailable(t)
+	skipUnlessTestLicenseConfigured(t)
 	k := test.NewK8sClientOrFatal()
 
 	const (
@@ -170,7 +170,7 @@ func TestFIPSKeystoreUserOverrideSkipsManagement(t *testing.T) {
 
 func TestFIPSKeystoreSecretDeletedWhenFIPSDisabled(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
-	skipUnlessFIPSLicenseAvailable(t)
+	skipUnlessTestLicenseConfigured(t)
 	k := test.NewK8sClientOrFatal()
 	b := elasticsearch.NewBuilder("test-fips-ks-off-cleans-secret").
 		WithESMasterDataNodes(1, elasticsearch.DefaultResources).
@@ -215,7 +215,7 @@ func TestFIPSKeystoreSecretDeletedWhenFIPSDisabled(t *testing.T) {
 // keystore resources when FIPS mode is enabled by StackConfigPolicy config.
 func TestFIPSKeystoreManagedResourcesFromStackConfigPolicy(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
-	skipUnlessFIPSLicenseAvailable(t)
+	skipUnlessTestLicenseConfigured(t)
 	skipUnlessStackConfigPolicySupported(t)
 
 	k := test.NewK8sClientOrFatal()
@@ -277,7 +277,7 @@ func TestFIPSKeystoreManagedResourcesFromStackConfigPolicy(t *testing.T) {
 // through the password-protected keystore flow when FIPS mode is enabled.
 func TestFIPSKeystoreWithSecureSettings(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
-	skipUnlessFIPSLicenseAvailable(t)
+	skipUnlessTestLicenseConfigured(t)
 
 	k := test.NewK8sClientOrFatal()
 	b := elasticsearch.NewBuilder("test-fips-ks-secure-settings").

@@ -102,7 +102,7 @@ func TestFileBasedSecureSettingsFIPS(t *testing.T) {
 		t.Skipf("skipping: file-based secure settings require ES >= %s, got %s",
 			esversion.FileBasedSecureSettingsMinVersion, test.Ctx().ElasticStackVersion)
 	}
-	skipUnlessFIPSLicenseAvailable(t)
+	skipUnlessTestLicenseConfigured(t)
 
 	ctx := t.Context()
 	k := test.NewK8sClientOrFatal()
