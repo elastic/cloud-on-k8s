@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/spf13/cobra v1.10.2
-	helm.sh/helm/v4 v4.3.2
+	helm.sh/helm/v4 v4.3.3
 	sigs.k8s.io/kustomize/kyaml v0.21.2
 )
 

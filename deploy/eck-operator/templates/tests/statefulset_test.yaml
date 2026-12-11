@@ -555,3 +555,24 @@ tests:
         equal:
           path: spec.revisionHistoryLimit
           value: 0
+  - it: pod has no seccomp profile by default
+    asserts:
+      - template: statefulset.yaml
+        equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+  - it: restricted-pss profile sets the RuntimeDefault seccomp profile and no host networking
+    values:
+      - ../../profile-restricted-pss.yaml
+    asserts:
+      - template: statefulset.yaml
+        equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+      - template: statefulset.yaml
+        notExists:
+          path: spec.template.spec.hostNetwork

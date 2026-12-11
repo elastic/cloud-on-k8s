@@ -276,15 +276,6 @@ func PodsMatchingLabels(c Client, namespace string, labels map[string]string) ([
 	return pods.Items, nil
 }
 
-func indexOfCtrlRef(owners []metav1.OwnerReference) int {
-	for index, r := range owners {
-		if r.Controller != nil && *r.Controller {
-			return index
-		}
-	}
-	return -1
-}
-
 type StorageComparison struct {
 	Increase bool
 	Decrease bool

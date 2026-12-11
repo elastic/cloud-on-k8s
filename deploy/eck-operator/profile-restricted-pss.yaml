@@ -1,0 +1,10 @@
+# Configures the operator pod to meet the restricted Pod Security Standard: sets the seccomp
+# profile to RuntimeDefault and keeps host networking off. Don't use it on OpenShift clusters
+# whose SCC forbids an explicit seccomp profile, such as anyuid.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+# The restricted Pod Security Standard doesn't allow host networking.
+hostNetwork: false
