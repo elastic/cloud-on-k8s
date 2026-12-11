@@ -121,42 +121,6 @@ func runsElasticsearchPlugin(c corev1.Container) bool {
 	return slices.ContainsFunc(c.Command, callsPlugin) || slices.ContainsFunc(c.Args, callsPlugin)
 }
 
-func noUnsupportedSettings(es esv1.Elasticsearch) field.ErrorList {
-	var errs field.ErrorList
-	for i, nodeSet := range es.Spec.NodeSets {
-		if nodeSet.Config == nil {
-			continue
-		}
-		config, err := common.NewCanonicalConfigFrom(nodeSet.Config.Data)
-		if err != nil {
-			errs = append(errs, field.Invalid(field.NewPath("spec").Child("nodeSets").Index(i).Child("config"), es.Spec.NodeSets[i].Config, cfgInvalidMsg))
-			continue
-		}
-		errs = append(errs, validateSettings(config, i, es.Spec.Auth.PKI.Enabled)...)
-	}
-	return errs
-}
-
-func validateSettings(config *common.CanonicalConfig, index int, pkiEnabled bool) field.ErrorList {
-	unsupported := config.HasKeys(esv1.UnsupportedSettings)
-	errs := make(field.ErrorList, 0, len(unsupported))
-	for _, setting := range unsupported {
-		errs = append(errs, field.Forbidden(field.NewPath("spec").Child("nodeSets").Index(index).Child("config").Child(setting), unsupportedConfigErrMsg))
-	}
-	errs = append(errs, validateClientAuthentication(config, index)...)
-	if pkiEnabled {
-		errs = append(errs, validateReservedPKIRealm(config, index)...)
-	}
-	return errs
-}
-
-// validateReservedPKIRealm rejects nodeSet config using the realm name eck_managed_pki, in any realm type, or its realm
-// order, both of which are reserved for the realm ECK generates when spec.auth.pki.enabled is set. It only runs when PKI
-// is enabled, so clusters that do not use PKI and already use these settings are not made invalid.
-func validateReservedPKIRealm(config *common.CanonicalConfig, index int) field.ErrorList {
-	return commonv1.CheckReservedPKIRealmConfig(field.NewPath("spec").Child("nodeSets").Index(index).Child("config"), config)
-}
-
 // validateReservedPKIRealmInPolicyConfig rejects enabling the ECK-managed PKI realm while the StackConfigPolicy
 // Elasticsearch config applied to the cluster uses the realm name eck_managed_pki, in any realm type, or its realm
 // order. The StackConfigPolicy controller stops updating that config once PKI is enabled, but the config it wrote before
@@ -178,24 +142,6 @@ func validateReservedPKIRealmInPolicyConfig(ctx context.Context, c k8s.Client, e
 		true,
 		fmt.Sprintf("the StackConfigPolicy Elasticsearch config applied to this cluster clashes with the ECK-managed PKI realm: %s", errs.ToAggregate()),
 	)}, nil
-}
-
-// validateClientAuthentication reports mandatory HTTP client authentication
-// (value "required") as a Forbidden field error so admission surfaces it as a
-// warning, not a denial.
-func validateClientAuthentication(config *common.CanonicalConfig, index int) field.ErrorList {
-	const forbiddenValue = "required" // we allow 'none' and 'optional' but 'required' is not supported
-
-	var errs field.ErrorList
-	value, err := config.String(esv1.XPackSecurityHttpSslClientAuthentication)
-	if err != nil {
-		return errs
-	}
-	if value == forbiddenValue {
-		errs = append(errs, field.Forbidden(field.NewPath("spec").Child("nodeSets").Index(index).Child("config").Child(esv1.XPackSecurityHttpSslClientAuthentication),
-			unsupportedClientAuthenticationMsg))
-	}
-	return errs
 }
 
 // fipsState tracks the state of FIPS mode across NodeSets for warnings generation.
@@ -307,25 +253,28 @@ func validZoneAwarenessAffinityWarnings(es esv1.Elasticsearch) field.ErrorList {
 	return warnings
 }
 
-// settingsWarningsAndErrors splits noUnsupportedSettings results. Reserved-key
-// violations and unsupported xpack.security.http.ssl.client_authentication
-// values (Forbidden) are surfaced as non-blocking admission warnings; Invalid
-// config (unparseable canonical config, settings under the reserved eck_managed_pki
-// realm or using its reserved order) must deny admission.
+// settingsWarningsAndErrors validates the config of each NodeSet. Unsupported settings are warnings. Invalid config and,
+// if PKI is enabled, settings that clash with the ECK-managed PKI realm deny admission.
 func settingsWarningsAndErrors(es esv1.Elasticsearch) (admission.Warnings, field.ErrorList) {
 	var (
 		admissionWarnings admission.Warnings
-		blocking          field.ErrorList
+		errs              field.ErrorList
 	)
-	for _, e := range noUnsupportedSettings(es) {
-		switch e.Type {
-		case field.ErrorTypeForbidden:
-			admissionWarnings = append(admissionWarnings, fmt.Sprintf("%s: %s", e.Field, e.Detail))
-		case field.ErrorTypeInvalid:
-			blocking = append(blocking, e)
-		default:
-			blocking = append(blocking, e)
+	for i, nodeSet := range es.Spec.NodeSets {
+		if nodeSet.Config == nil {
+			continue
+		}
+		configPath := field.NewPath("spec").Child("nodeSets").Index(i).Child("config")
+		config, err := common.NewCanonicalConfigFrom(nodeSet.Config.Data)
+		if err != nil {
+			errs = append(errs, field.Invalid(configPath, nodeSet.Config, cfgInvalidMsg))
+			continue
+		}
+		admissionWarnings = append(admissionWarnings, essettings.ConfigWarnings(configPath, config)...)
+		if es.Spec.Auth.PKI.Enabled {
+			// only with PKI, so clusters without PKI that use the reserved realm settings are not made invalid
+			errs = append(errs, commonv1.CheckReservedPKIRealmConfig(configPath, config)...)
 		}
 	}
-	return admissionWarnings, blocking
+	return admissionWarnings, errs
 }
