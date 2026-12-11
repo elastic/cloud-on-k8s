@@ -113,6 +113,9 @@ type OCPSettings struct {
 	PullSecret    string `yaml:"pullSecret"`
 	LocalSsdCount int    `yaml:"localSsdCount"`
 	NodeCount     int    `yaml:"nodeCount"`
+	// ImpersonateServiceAccount is the service account the deployer impersonates with the user's credentials
+	// when serviceAccount is false.
+	ImpersonateServiceAccount string `yaml:"impersonateServiceAccount,omitempty"`
 	// InfraID is the OCP infrastructure ID, set during cleanup when reconstructing
 	// metadata.json for clusters whose GCS state is missing.
 	InfraID string `yaml:"-"`
