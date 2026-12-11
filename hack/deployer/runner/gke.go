@@ -23,14 +23,13 @@ import (
 )
 
 const (
-	storageClassPrefix              = "e2e-"
-	GKEDriverID                     = "gke"
-	GKEVaultPath                    = "ci-gcp-k8s-operator"
-	GKEServiceAccountVaultFieldName = "service-account"
-	GKEProjectVaultFieldName        = "gcloud-project"
-	GoogleCloudProjectCtxKey        = "GCloudProject"
-	gkeLocalDiskSetupCommand        = "kubectl apply -k hack/deployer/config/local-disks-gke"
-	DefaultGKERunConfigTemplate     = `id: gke-dev
+	storageClassPrefix          = "e2e-"
+	GKEDriverID                 = "gke"
+	GKEVaultPath                = "ci-gcp-k8s-operator"
+	GKEProjectVaultFieldName    = "gcloud-project"
+	GoogleCloudProjectCtxKey    = "GCloudProject"
+	gkeLocalDiskSetupCommand    = "kubectl apply -k hack/deployer/config/local-disks-gke"
+	DefaultGKERunConfigTemplate = `id: gke-dev
 overrides:
   clusterName: %s-dev-cluster
   gke:
@@ -216,7 +215,7 @@ func configureGKELocalSSD(plan Plan) Plan {
 
 func (d *GKEDriver) Execute() error {
 	if err := authToGCP(
-		d.vaultClient, GKEVaultPath, GKEServiceAccountVaultFieldName,
+		d.vaultClient, GKEVaultPath,
 		d.plan.ServiceAccount, false, d.plan.Gke.GCloudProject,
 	); err != nil {
 		return err
@@ -628,10 +627,10 @@ func (d *GKEDriver) GetCredentials() error {
 		return fmt.Errorf("while retrieving google cloud project: missing key %s", GoogleCloudProjectCtxKey)
 	}
 	// If there's no authenticated user, or the authenticated user doesn't exist in the configured project
-	// then we need to authenticate with what's within vault.
+	// then we need to authenticate to GCP.
 	if len(out) == 0 || (len(out) > 0 && !strings.Contains(out[0], d.plan.Gke.GCloudProject)) {
 		if err := authToGCP(
-			d.vaultClient, GKEVaultPath, GKEServiceAccountVaultFieldName,
+			d.vaultClient, GKEVaultPath,
 			d.plan.ServiceAccount, false, d.plan.Gke.GCloudProject,
 		); err != nil {
 			return fmt.Errorf("while authenticating to GCP: %w", err)
@@ -840,7 +839,7 @@ func (d *GKEDriver) Cleanup(prefix string, olderThan time.Duration) error {
 	}
 
 	if err := authToGCP(
-		d.vaultClient, GKEVaultPath, GKEServiceAccountVaultFieldName,
+		d.vaultClient, GKEVaultPath,
 		d.plan.ServiceAccount, false, d.plan.Gke.GCloudProject,
 	); err != nil {
 		return err
