@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/elastic/cloud-on-k8s/v3/hack/deployer/runner"
+	"github.com/elastic/cloud-on-k8s/v3/hack/deployer/runner/bucket"
 )
 
 func CleanupCommand() *cobra.Command {
@@ -37,6 +38,9 @@ func CleanupCommand() *cobra.Command {
 
 // cleanup will attempt to cleanup any clusters older than given 'olderThan' duration.
 func cleanup(configFile, plansFile, clusterPrefix, clientBuildDefDir string, olderThan time.Duration) error {
+	if err := bucket.ValidateShellArg(clusterPrefix, "cluster-prefix"); err != nil {
+		return err
+	}
 	plans, runConfig, err := runner.ParseFiles(plansFile, configFile)
 	if err != nil {
 		return err

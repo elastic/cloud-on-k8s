@@ -26,12 +26,16 @@ steps:
           {{$key}}: "{{$val}}"
           {{- end }}
 
-        commands:
-          - .buildkite/scripts/test/set-deployer-config.sh
+        command: |
+          set -euo pipefail
+          .buildkite/scripts/test/set-deployer-config.sh
+          {{- if $test.GCPWIF }}
+          source .buildkite/scripts/test/auth-gcp-wif.sh
+          {{- end }}
           {{- if $test.Dind }}
-          - make -C .buildkite TARGET="run-deployer" ci
+          make -C .buildkite TARGET="run-deployer" ci
           {{- else }}
-          - make run-deployer
+          make run-deployer
           {{- end }}
 
         agents:
@@ -72,22 +76,23 @@ steps:
           {{$key}}: "{{$val}}"
           {{- end }}
 
-        commands:
+        command: |
+          set -euo pipefail
           {{- range $key, $val := $test.Env }}
-          - echo "{{$key}}={{$val}}" >> .env
+          echo "{{$key}}={{$val}}" >> .env
           {{- end }}
-
-          - .buildkite/scripts/test/set-deployer-config.sh
-
+          .buildkite/scripts/test/set-deployer-config.sh
+          {{- if $test.GCPWIF }}
+          source .buildkite/scripts/test/auth-gcp-wif.sh
+          {{- end }}
           {{- $deployerCommand := "run-deployer" }}
           {{- if $test.RemoteKubeconfig }}
             {{- $deployerCommand = "set-kubeconfig" }}
           {{- end }}
-
           {{- if $test.Dind }}
-          - make -C .buildkite TARGET="{{ $deployerCommand }} e2e-run" ci
+          make -C .buildkite TARGET="{{ $deployerCommand }} e2e-run" ci
           {{- else }}
-          - make {{ $deployerCommand }} e2e-run
+          make {{ $deployerCommand }} e2e-run
           {{- end }}
 
         agents:
@@ -124,15 +129,19 @@ steps:
         retry:
           manual:
             permit_on_passed: true
-        commands:
-          - .buildkite/scripts/test/set-deployer-config.sh
+        command: |
+          set -euo pipefail
+          .buildkite/scripts/test/set-deployer-config.sh
+          {{- if $test.GCPWIF }}
+          source .buildkite/scripts/test/auth-gcp-wif.sh
+          {{- end }}
         {{- if not $test.Dind }}
-          - make run-deployer
+          make run-deployer
         agents:
           image: docker.elastic.co/ci-agent-images/cloud-k8s-operator/buildkite-agent:latest@sha256:6c94dccf256dab2869104d8079a3bc2b33e1f908564ca79652f108db6d17e71c
           memory: "4G"
         {{- else }}
-          - make -C .buildkite TARGET="run-deployer" ci
+          make -C .buildkite TARGET="run-deployer" ci
         agents:
           provider: "gcp"
           image: "family/core-ubuntu-2204"

@@ -20,11 +20,13 @@ steps:
       E2E_PROVIDER: "gke"
       # allows set-deployer-config.sh to set a sane default for cluster name in this operation.
       CLUSTER_NAME: "none"
-    commands:
-      - .buildkite/scripts/test/set-deployer-config.sh
-      - buildkite-agent artifact download "hack/deployer/deployer" /usr/local/
-      - chmod u+x /usr/local/hack/deployer/deployer
-      - /usr/local/hack/deployer/deployer cleanup --plans-file hack/deployer/config/plans.yml --cluster-prefix $${E2E_TEST_CLUSTER_PREFIX} --config-file deployer-config.yml
+    command: |
+      set -euo pipefail
+      .buildkite/scripts/test/set-deployer-config.sh
+      source .buildkite/scripts/test/auth-gcp-wif.sh
+      buildkite-agent artifact download "hack/deployer/deployer" /usr/local/
+      chmod u+x /usr/local/hack/deployer/deployer
+      /usr/local/hack/deployer/deployer cleanup --plans-file hack/deployer/config/plans.yml --cluster-prefix $${E2E_TEST_CLUSTER_PREFIX} --config-file deployer-config.yml
     agents:
       image: docker.elastic.co/ci-agent-images/cloud-k8s-operator/buildkite-agent:latest@sha256:6c94dccf256dab2869104d8079a3bc2b33e1f908564ca79652f108db6d17e71c
       memory: 2G
@@ -80,9 +82,11 @@ steps:
       E2E_PROVIDER: "ocp"
       # allows set-deployer-config.sh to set a sane default for cluster name in this operation.
       CLUSTER_NAME: "none"
-    commands:
-      - .buildkite/scripts/test/set-deployer-config.sh
-      - make -C .buildkite TARGET="run-deployer-cleanup" ci
+    command: |
+      set -euo pipefail
+      .buildkite/scripts/test/set-deployer-config.sh
+      source .buildkite/scripts/test/auth-gcp-wif.sh
+      make -C .buildkite TARGET="run-deployer-cleanup" ci
     agents:
       provider: "gcp"
       image: "family/core-ubuntu-2004"
