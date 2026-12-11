@@ -21,7 +21,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/comparison"
@@ -227,7 +229,7 @@ func TestHandleUpscaleAndSpecChanges(t *testing.T) {
 func TestHandleUpscaleAndSpecChanges_PVCResize(t *testing.T) {
 	// focus on the special case of handling PVC resize
 	es := esv1.Elasticsearch{
-		Namespace: "ns", Name: "es", Annotations: map[string]string{
+		Namespace: "ns", Name: "es", UID: "es-uid", Annotations: map[string]string{
 			// simulate annotation already set otherwise we get a conflict when es is updated twice
 			// (first for initial master nodes, then for sset recreation)
 			"elasticsearch.k8s.elastic.co/initial-master-nodes": "sset1-0,sset1-1,sset1-2",
@@ -304,6 +306,9 @@ func TestHandleUpscaleAndSpecChanges_PVCResize(t *testing.T) {
 		},
 	}
 
+	for i := range actualStatefulSets {
+		require.NoError(t, controllerutil.SetControllerReference(&es, &actualStatefulSets[i], scheme.Scheme))
+	}
 	k8sClient := k8s.NewFakeClient(&es, &storageClass, &actualStatefulSets[0], &actualStatefulSets[1])
 	// retrieve the created es with its resource version set
 	require.NoError(t, k8sClient.Get(context.Background(), k8s.ExtractNamespacedName(&es.ObjectMeta), &es))
