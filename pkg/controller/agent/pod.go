@@ -62,6 +62,10 @@ const (
 	// ConfigHashAnnotationName is an annotation used to store the Agent config hash.
 	ConfigHashAnnotationName = "agent.k8s.elastic.co/config-hash"
 
+	// FleetOutputsAnnotationName is an annotation of the config Secret used to store the Fleet outputs looked up at a
+	// revision of the agent policy.
+	FleetOutputsAnnotationName = "agent.k8s.elastic.co/fleet-outputs"
+
 	// VersionLabelName is a label used to track the version of a Agent Pod.
 	VersionLabelName = "agent.k8s.elastic.co/version"
 
@@ -164,7 +168,21 @@ var (
 	}
 )
 
-func buildPodTemplate(params Params, fleetCerts *certificates.CertificatesSecret, fleetToken EnrollmentAPIKey, configHash hash.Hash32, esClientCertSecretName, esCASecretName string, clientAuthRequired bool) (corev1.PodTemplateSpec, error) {
+// fleetPodParams holds the inputs of the Pod template that only matter in Fleet mode.
+type fleetPodParams struct {
+	certs *certificates.CertificatesSecret
+	token EnrollmentAPIKey
+	// esAssociation is the association to Elasticsearch, through the Fleet Server for a fleet-managed Agent.
+	esAssociation commonv1.Association
+	// esCASecretName and esClientCertSecretName are the Secrets of the transitive Elasticsearch CA and client
+	// certificate of a fleet-managed Agent, if any.
+	esCASecretName         string
+	esClientCertSecretName string
+	// clientAuthRequired is true when the Fleet Server requires client authentication.
+	clientAuthRequired bool
+}
+
+func buildPodTemplate(params Params, configHash uint32, fleet fleetPodParams) (corev1.PodTemplateSpec, error) {
 	defer tracing.Span(&params.Context)()
 	spec := &params.Agent.Spec
 	builder := defaults.NewPodTemplateBuilder(params.GetPodTemplate(), ContainerName)
@@ -182,7 +200,7 @@ func buildPodTemplate(params Params, fleetCerts *certificates.CertificatesSecret
 	// fleet mode requires some special treatment
 	if spec.FleetModeEnabled() {
 		var err error
-		if builder, err = amendBuilderForFleetMode(params, fleetCerts, fleetToken, builder, configHash, esClientCertSecretName, esCASecretName, clientAuthRequired); err != nil {
+		if builder, err = amendBuilderForFleetMode(params, fleet, builder); err != nil {
 			return corev1.PodTemplateSpec{}, err
 		}
 		if params.AgentVersion.GTE(agentv1alpha1.FleetAdvancedConfigMinVersion) {
@@ -217,7 +235,7 @@ func buildPodTemplate(params Params, fleetCerts *certificates.CertificatesSecret
 
 	podMeta := params.Meta.Merge(metadata.Metadata{
 		Labels:      map[string]string{VersionLabelName: spec.Version},
-		Annotations: map[string]string{ConfigHashAnnotationName: fmt.Sprint(configHash.Sum32())},
+		Annotations: map[string]string{ConfigHashAnnotationName: fmt.Sprint(configHash)},
 	})
 	builder = builder.
 		WithLabels(podMeta.Labels).
@@ -245,24 +263,14 @@ func fleetConfigPath(v version.Version) string {
 	return DataMountPath
 }
 
-func amendBuilderForFleetMode(params Params, fleetCerts *certificates.CertificatesSecret, fleetToken EnrollmentAPIKey, builder *defaults.PodTemplateBuilder, configHash hash.Hash, esClientCertSecretName, esCASecretName string, clientAuthRequired bool) (*defaults.PodTemplateBuilder, error) {
-	esAssociation, err := getRelatedEsAssoc(params)
-	if err != nil {
-		return nil, err
-	}
-
-	builder, err = applyRelatedEsAssoc(params.Agent, esAssociation, esCASecretName, esClientCertSecretName, builder)
-	if err != nil {
-		return nil, err
-	}
-
-	err = writeEsAssocToConfigHash(params, esAssociation, configHash)
+func amendBuilderForFleetMode(params Params, fleet fleetPodParams, builder *defaults.PodTemplateBuilder) (*defaults.PodTemplateBuilder, error) {
+	builder, err := applyRelatedEsAssoc(params.Agent, fleet.esAssociation, fleet.esCASecretName, fleet.esClientCertSecretName, params.certHotReload, builder)
 	if err != nil {
 		return nil, err
 	}
 
 	// ES, Kibana and FleetServer connection info are injected using environment variables
-	builder, err = applyEnvVars(params, fleetToken, fleetCerts, builder, clientAuthRequired)
+	builder, err = applyEnvVars(params, fleet.token, fleet.certs, builder, fleet.clientAuthRequired)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +283,7 @@ func amendBuilderForFleetMode(params Params, fleetCerts *certificates.Certificat
 			// ECK creates CA and a certificate for Fleet Server to use. This volume contains those.
 			builder = builder.WithVolumeLikes(
 				volume.NewSecretVolumeWithMountPath(
-					fleetCerts.Name,
+					fleet.certs.Name,
 					FleetCertsVolumeName,
 					FleetCertsMountPath,
 				))
@@ -283,7 +291,7 @@ func amendBuilderForFleetMode(params Params, fleetCerts *certificates.Certificat
 
 		// Mount the client certificate trust bundle and operator internal client cert
 		// when client authentication is required.
-		if clientAuthRequired {
+		if fleet.clientAuthRequired {
 			trustBundleSecretName := certificates.ClientCertTrustBundleSecretName(Namer, params.Agent.Name)
 			internalClientCertSecretName := certificates.OperatorClientCertSecretName(Namer, params.Agent.Name)
 			builder = builder.WithVolumeLikes(
@@ -440,7 +448,7 @@ func getRelatedEsAssoc(params Params) (commonv1.Association, error) {
 	return esAssociation, nil
 }
 
-func applyRelatedEsAssoc(agent agentv1alpha1.Agent, esAssociation commonv1.Association, esCASecretName, esClientCertSecretName string, builder *defaults.PodTemplateBuilder) (*defaults.PodTemplateBuilder, error) {
+func applyRelatedEsAssoc(agent agentv1alpha1.Agent, esAssociation commonv1.Association, esCASecretName, esClientCertSecretName string, certHotReload bool, builder *defaults.PodTemplateBuilder) (*defaults.PodTemplateBuilder, error) {
 	if esAssociation == nil {
 		return builder, nil
 	}
@@ -471,7 +479,11 @@ func applyRelatedEsAssoc(agent agentv1alpha1.Agent, esAssociation commonv1.Assoc
 		//
 		// For historic purposes (https://github.com/elastic/beats/pull/26529). Agent didn't respect
 		// FLEET_CA until 7.14.0, which is the lowest valid version we support of Agent + Fleet.
-		if runningAsRoot(agent) {
+		//
+		// With certificate hot-reload, the Fleet outputs targeting this Elasticsearch trust the mounted CA file instead:
+		// Kibana sets it on the outputs of its config, and ECK overrides it in the Agent config for the other outputs
+		// without a CA list or CA fingerprint of their own (see fleetOutputCAOverride).
+		if runningAsRoot(agent) && !certHotReload {
 			cmd := trustCAScript(path.Join(CertificatesDir(esAssociation), CAFileName))
 			builder = builder.WithCommand([]string{"/usr/bin/env", "bash", "-c", cmd})
 		}
@@ -534,11 +546,12 @@ func writeEsAssocToConfigHash(params Params, esAssociation commonv1.Association,
 	// notified when CA of Elasticsearch changes as Fleet Server resource will get updated as well. But what we
 	// also need to do is to roll Elastic Agent Pods to pick up the update CA. To be able to do that, we are
 	// adding Fleet Server associations (which includes Elasticsearch) to config hash attached to Elastic Agent
-	// Pods.
+	// Pods. When certificates are hot-reloaded from disk the Pods are not rolled on CA or client cert changes.
 	return commonassociation.WriteAssocsToConfigHash(
 		params.Client,
 		[]commonv1.Association{esAssociation},
 		configHash,
+		certHashAssocOptions(params.certHotReload)...,
 	)
 }
 

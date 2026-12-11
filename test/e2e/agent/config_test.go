@@ -181,7 +181,8 @@ func TestMultipleOutputConfig(t *testing.T) {
 }
 
 // TestFleetModeAcrossNamespaces tests a fleet-managed Agent enrolled into a Fleet Server in another namespace. The other
-// Fleet tests cover Fleet Server and the Agents in the same namespace.
+// Fleet tests cover Fleet Server and the Agents in the same namespace. It also rotates the Elasticsearch HTTP CA and
+// checks that Fleet Server and the Agent keep sending data, exercising the local Fleet output CA override.
 func TestFleetModeAcrossNamespaces(t *testing.T) {
 	name := "test-agent-fleet"
 
@@ -218,7 +219,10 @@ func TestFleetModeAcrossNamespaces(t *testing.T) {
 	fleetServerBuilder = agent.ApplyYamls(t, fleetServerBuilder, "", E2EAgentFleetModePodTemplate)
 	agentBuilder = agent.ApplyYamls(t, agentBuilder, "", E2EAgentFleetModePodTemplate)
 
-	test.Sequence(nil, test.EmptySteps, esBuilder, kbBuilder, fleetServerBuilder, agentBuilder).RunSequential(t)
+	test.Sequence(nil, func(k *test.K8sClient) test.StepList {
+		return certRotationSteps(t, k, esBuilder.Elasticsearch, fleetAgentsDataStreams(fleetServerBuilder, agentBuilder), "CA",
+			esHTTPCARotationSteps(t, k, esBuilder.Elasticsearch))
+	}, esBuilder, kbBuilder, fleetServerBuilder, agentBuilder).RunSequential(t)
 }
 
 func TestFleetModeAdvancedConfig(t *testing.T) {

@@ -53,7 +53,7 @@ func buildAgentStandalonePodTemplate(t *testing.T, agent agentv1alpha1.Agent) co
 		Agent:        agent,
 		AgentVersion: version.MustParse(agent.Spec.Version),
 	}
-	got, err := buildPodTemplate(params, nil, EnrollmentAPIKey{}, fnv.New32a(), "", "", false)
+	got, err := buildPodTemplate(params, fnv.New32a().Sum32(), fleetPodParams{})
 	require.NoError(t, err)
 	return got
 }
@@ -70,7 +70,9 @@ func buildAgentFleetPodTemplate(t *testing.T, agent agentv1alpha1.Agent) corev1.
 		Agent:        agent,
 		AgentVersion: version.MustParse(agent.Spec.Version),
 	}
-	got, err := buildPodTemplate(params, fleetCertsFixture, EnrollmentAPIKey{}, fnv.New32a(), "", "", false)
+	esAssociation, err := getRelatedEsAssoc(params)
+	require.NoError(t, err)
+	got, err := buildPodTemplate(params, fnv.New32a().Sum32(), fleetPodParams{certs: fleetCertsFixture, esAssociation: esAssociation})
 	require.NoError(t, err)
 	return got
 }

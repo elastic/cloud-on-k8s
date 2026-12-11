@@ -11,17 +11,25 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	toolsevents "k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/elastic/cloud-on-k8s/v3/pkg/apis/agent/v1alpha1"
+	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
+	kbv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/kibana/v1"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 	ulog "github.com/elastic/cloud-on-k8s/v3/pkg/utils/log"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/test"
@@ -51,7 +59,7 @@ func Test_newFleetAPI_spacePrefix(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			agent := v1alpha1.Agent{Spec: v1alpha1.AgentSpec{SpaceID: tt.spaceID}}
 			fakeRecorder := toolsevents.NewFakeRecorder(10)
-			api := newFleetAPI(&net.Dialer{}, agent, connectionSettings{host: "https://kb", version: tt.kibanaVersion}, ulog.Log, fakeRecorder)
+			api := newFleetAPI(&net.Dialer{}, &agent, connectionSettings{host: "https://kb", version: tt.kibanaVersion}, ulog.Log, fakeRecorder)
 			if api.spacePrefix != tt.want {
 				t.Errorf("spacePrefix = %q, want %q", api.spacePrefix, tt.want)
 			}
@@ -383,9 +391,578 @@ func mockFleetResponsesWithSpace(rs map[request]response, spaceID string) *mockF
 		client: &http.Client{
 			Transport: RoundTripFunc(fn),
 		},
-		spacePrefix: spacePrefix,
-		log:         ulog.Log,
-		callLog:     callLog,
-		requests:    rs,
+		spacePrefix:   spacePrefix,
+		log:           ulog.Log,
+		eventRecorder: toolsevents.NewFakeRecorder(10),
+		callLog:       callLog,
+		requests:      rs,
+	}
+}
+
+func Test_fleetAPI_elasticsearchOutputs(t *testing.T) {
+	const (
+		esOutput       = `{"type":"elasticsearch","hosts":["https://es:9200"]}`
+		esSlashOutput  = `{"type":"elasticsearch","hosts":["https://es:9200/"]}`
+		externalOutput = `{"type":"elasticsearch","hosts":["https://external.example.com:9243"]}`
+		esCAOutput     = `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl":{"certificate_authorities":["/some/ca.crt"]}}`
+		logstash       = `{"type":"logstash","hosts":["logstash:5044"]}`
+	)
+	tests := []struct {
+		name string
+		// outputs are the outputs of the compiled policy, by key
+		outputs map[string]string
+		// exporters are the top-level OTel exporters of the compiled policy, by key
+		exporters map[string]string
+		// noESURL looks the outputs up without an Elasticsearch URL, instead of the host of the fixtures
+		noESURL bool
+		// notDeployed makes the compiled policy unavailable at the current revision
+		notDeployed bool
+		// cached are the outputs stored by a previous reconciliation
+		cached fleetOutputs
+		// wantCached is true when the cached outputs are returned without reading the compiled policy
+		wantCached       bool
+		want             fleetOutputs
+		wantErr          error
+		wantWarningEvent bool
+	}{
+		{
+			name:    "no Elasticsearch URL",
+			outputs: map[string]string{"default": esOutput},
+			noESURL: true,
+			want:    fleetOutputs{},
+		},
+		{
+			name:    "default output without hosts",
+			outputs: map[string]string{"default": `{"type":"elasticsearch"}`},
+			want:    fleetOutputs{},
+		},
+		{
+			name:    "default output reaching another cluster",
+			outputs: map[string]string{"default": externalOutput},
+			want:    fleetOutputs{},
+		},
+		{
+			name:    "reload disabled in an output reaching another cluster",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://external.example.com:9243"],"ssl.certificate_reload.enabled":false}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:    "default output",
+			outputs: map[string]string{"default": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:    "default and non-default Elasticsearch outputs",
+			outputs: map[string]string{"default": esOutput, "es-output": esSlashOutput},
+			want:    fleetOutputs{CAKeys: []string{"default", "es-output"}},
+		},
+		{
+			name:    "outputs of integrations",
+			outputs: map[string]string{"default": esOutput, "integration-output": esOutput, "external-output": externalOutput},
+			want:    fleetOutputs{CAKeys: []string{"default", "integration-output"}},
+		},
+		{
+			name:    "non-Elasticsearch output",
+			outputs: map[string]string{"default": esOutput, "logstash-output": logstash},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:    "no Elasticsearch output",
+			outputs: map[string]string{"logstash-output": logstash},
+			want:    fleetOutputs{},
+		},
+		{
+			name:    "no output",
+			outputs: map[string]string{},
+			want:    fleetOutputs{},
+		},
+		{
+			name:    "Elasticsearch output with its own CAs",
+			outputs: map[string]string{"es-ca-output": esCAOutput},
+			want:    fleetOutputs{},
+		},
+		{
+			name:    "Elasticsearch output with its own CAs in the advanced configuration",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.certificate_authorities":["/some/ca.crt"]}`},
+			want:    fleetOutputs{},
+		},
+		{
+			name:    "Elasticsearch output with a CA fingerprint in the OTel override",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.extensions.beatsauth.ssl.ca_trusted_fingerprint":"3b24d33844d1a2f2b4ad9c1d6c8f7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e"}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "Elasticsearch output with CAs in the OTel override",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel":{"extensions":{"beatsauth":{"ssl":{"certificate_authorities":["/some/ca.crt"]}}}}}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "Elasticsearch output with OTel exporter endpoints targeting the related cluster",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel":{"exporter":{"endpoints":["https://es:9200/"]}}}`},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:    "Elasticsearch output with OTel exporter endpoints targeting another cluster",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.endpoints":["https://external.example.com:9243"]}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "Elasticsearch output with unverified OTel exporter endpoints",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.endpoints":"${ES_ENDPOINTS}"}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "Elasticsearch output with empty OTel exporter endpoints",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.endpoints":[]}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "Elasticsearch output with OTel exporter endpoint targeting the related cluster",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.endpoint":"https://es:9200/"}`},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:    "Elasticsearch output with OTel exporter endpoint targeting another cluster",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.endpoint":"https://external.example.com:9243"}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "Elasticsearch output with OTel exporter cloudid",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.cloudid":"cloud:dXMtZWFzdC0xLmF3cy5mb3VuZC5pbyQ="}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "Elasticsearch output with output-level cloud_id",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"cloud_id":"cloud:dXMtZWFzdC0xLmF3cy5mb3VuZC5pbyQ="}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "Elasticsearch output with output-level cloud.id",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"cloud.id":"cloud:dXMtZWFzdC0xLmF3cy5mb3VuZC5pbyQ="}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "Elasticsearch output with OTel beatsauth endpoints targeting another cluster",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.extensions.beatsauth.endpoints":["https://external.example.com:9243"]}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:             "Elasticsearch output with unparseable OTel exporter endpoints",
+			outputs:          map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.endpoints":[{"invalid":true}]}`, "es-output": esOutput},
+			want:             fleetOutputs{ReloadDisabled: true},
+			wantWarningEvent: true,
+		},
+		{
+			// an empty list keeps the system CA roots, the mounted CA would replace them
+			name:    "Elasticsearch output with an empty CA list",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.certificate_authorities":[]}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			// the mounted CA would be trusted even if the fingerprint does not match
+			name:    "Elasticsearch output with a CA fingerprint",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.ca_trusted_fingerprint":"3b24d33844d1a2f2b4ad9c1d6c8f7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e"}`, "es-output": esOutput},
+			want:    fleetOutputs{CAKeys: []string{"es-output"}},
+		},
+		{
+			name:    "reload disabled in the default output",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl":{"certificate_reload":{"enabled":false}}}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:    "reload disabled with dotted keys",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.certificate_reload.enabled":false}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			// the beatsauth extension honors the deprecated ssl.restart_on_cert_change setting as a certificate_reload alias
+			name:    "restart_on_cert_change disabled",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.restart_on_cert_change.enabled":false}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:    "restart_on_cert_change disabled in the OTel override of an output",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.extensions.beatsauth.ssl.restart_on_cert_change.enabled":false}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:    "restart_on_cert_change disabled and reload enabled",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.certificate_reload.enabled":true,"ssl.restart_on_cert_change.enabled":false}`},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:    "reload set by a variable",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.certificate_reload.enabled":"${RELOAD_ENABLED}"}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:    "reload disabled in the OTel override of an output",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.extensions.beatsauth.ssl.certificate_reload.enabled":false}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:    "exporter authenticator overridden in the OTel override of an output",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.auth.authenticator":"custom_auth"}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:    "reload disabled in the output of an integration",
+			outputs: map[string]string{"default": esOutput, "integration-output": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.certificate_reload.enabled":false}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:    "reload disabled in a remote Elasticsearch output",
+			outputs: map[string]string{"default": esOutput, "remote-output": `{"type":"remote_elasticsearch","hosts":["https://external.example.com:9243"],"ssl.certificate_reload.enabled":false}`},
+			want:    fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:             "remote Elasticsearch output that cannot be unpacked",
+			outputs:          map[string]string{"default": esOutput, "remote-output": `{"type":"remote_elasticsearch","hosts":["https://external.example.com:9243"],"ssl":"invalid"}`},
+			want:             fleetOutputs{ReloadDisabled: true},
+			wantWarningEvent: true,
+		},
+		{
+			name:    "remote Elasticsearch output targeting the Elasticsearch cluster",
+			outputs: map[string]string{"default": esOutput, "remote-output": `{"type":"remote_elasticsearch","hosts":["https://es:9200"]}`},
+			want:    fleetOutputs{CAKeys: []string{"default", "remote-output"}},
+		},
+		{
+			name:    "reload disabled in a non-Elasticsearch output",
+			outputs: map[string]string{"default": esOutput, "logstash-output": `{"type":"logstash","hosts":["logstash:5044"],"ssl.certificate_reload.enabled":false}`},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:             "CA list that cannot be unpacked",
+			outputs:          map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.certificate_authorities":[{"path":"/some/ca.crt"}]}`},
+			want:             fleetOutputs{ReloadDisabled: true},
+			wantWarningEvent: true,
+		},
+		{
+			name:             "output that cannot be unpacked",
+			outputs:          map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl":"invalid"}`},
+			want:             fleetOutputs{ReloadDisabled: true},
+			wantWarningEvent: true,
+		},
+		{
+			name:    "non-Elasticsearch output that cannot be unpacked",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"]}`, "kafka": `{"type":"kafka","hosts":["kafka:9092"],"ssl":"invalid"}`},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:    "settings unrelated to reloading",
+			outputs: map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"queue.mem.events":4096}`},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:      "compiled policy with top-level OTel exporters disables reloading",
+			outputs:   map[string]string{"default": esOutput},
+			exporters: map[string]string{"elasticsearch/default": `{"endpoints":["https://es:9200"]}`},
+			want:      fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:      "compiled policy with empty top-level OTel exporters keeps reloading",
+			outputs:   map[string]string{"default": esOutput},
+			exporters: map[string]string{},
+			want:      fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:       "cached outputs at the current revision",
+			outputs:    map[string]string{"default": esOutput},
+			cached:     fleetOutputs{PolicyID: "p", Revision: 3, ESURL: "https://es:9200", CAKeys: []string{"cached"}},
+			wantCached: true,
+			want:       fleetOutputs{CAKeys: []string{"cached"}},
+		},
+		{
+			name:       "cached outputs with reloading disabled at the current revision",
+			outputs:    map[string]string{"default": esOutput},
+			cached:     fleetOutputs{PolicyID: "p", Revision: 3, ESURL: "https://es:9200", ReloadDisabled: true},
+			wantCached: true,
+			want:       fleetOutputs{ReloadDisabled: true},
+		},
+		{
+			name:    "cached outputs at a previous revision",
+			outputs: map[string]string{"default": esOutput},
+			cached:  fleetOutputs{PolicyID: "p", Revision: 2, ESURL: "https://es:9200", CAKeys: []string{"cached"}},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:    "cached outputs from another Kibana or space",
+			outputs: map[string]string{"default": esOutput},
+			cached:  fleetOutputs{FleetAPI: "https://other-kibana:5601/s/other", PolicyID: "p", Revision: 3, ESURL: "https://es:9200", CAKeys: []string{"cached"}},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:    "cached outputs of another policy",
+			outputs: map[string]string{"default": esOutput},
+			cached:  fleetOutputs{PolicyID: "other", Revision: 3, ESURL: "https://es:9200", CAKeys: []string{"cached"}},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:    "cached outputs for another Elasticsearch URL",
+			outputs: map[string]string{"default": esOutput},
+			cached:  fleetOutputs{PolicyID: "p", Revision: 3, ESURL: "https://other-es:9200", CAKeys: []string{"cached"}},
+			want:    fleetOutputs{CAKeys: []string{"default"}},
+		},
+		{
+			name:        "current revision not deployed yet",
+			outputs:     map[string]string{"default": esOutput},
+			notDeployed: true,
+			wantErr:     errPolicyRevisionNotDeployed,
+		},
+		{
+			name:        "current revision not deployed yet with cached outputs of a previous revision",
+			outputs:     map[string]string{"default": esOutput},
+			notDeployed: true,
+			cached:      fleetOutputs{PolicyID: "p", Revision: 2, ESURL: "https://es:9200", CAKeys: []string{"cached"}},
+			want:        fleetOutputs{Revision: 2, CAKeys: []string{"cached"}},
+		},
+		{
+			name:        "current revision not deployed yet with cached outputs of another policy",
+			outputs:     map[string]string{"default": esOutput},
+			notDeployed: true,
+			cached:      fleetOutputs{PolicyID: "other", Revision: 2, ESURL: "https://es:9200", CAKeys: []string{"cached"}},
+			wantErr:     errPolicyRevisionNotDeployed,
+		},
+		{
+			name:        "current revision not deployed yet with cached outputs for another Elasticsearch URL",
+			outputs:     map[string]string{"default": esOutput},
+			notDeployed: true,
+			cached:      fleetOutputs{PolicyID: "p", Revision: 2, ESURL: "https://other-es:9200", CAKeys: []string{"cached"}},
+			wantErr:     errPolicyRevisionNotDeployed,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outputs := make([]string, 0, len(tt.outputs))
+			for key, output := range tt.outputs {
+				outputs = append(outputs, fmt.Sprintf("%q:%s", key, output))
+			}
+			exportersField := ""
+			if tt.exporters != nil {
+				exporters := make([]string, 0, len(tt.exporters))
+				for key, exporter := range tt.exporters {
+					exporters = append(exporters, fmt.Sprintf("%q:%s", key, exporter))
+				}
+				exportersField = fmt.Sprintf(`,"exporters":{%s}`, strings.Join(exporters, ","))
+			}
+			requests := map[request]response{
+				{"GET", "/api/fleet/agent_policies/p"}: {code: 200, body: `{"item":{"id":"p","revision":3}}`},
+			}
+			if !tt.wantCached {
+				requests[request{"GET", "/api/fleet/agent_policies/p/full"}] = response{code: 200, body: fmt.Sprintf(`{"item":{"id":"p","revision":3,"inputs":[{"id":"input"}],"outputs":{%s}%s}}`, strings.Join(outputs, ","), exportersField)}
+			}
+			if tt.notDeployed {
+				requests[request{"GET", "/api/fleet/agent_policies/p/full"}] = response{code: 404, body: `{"statusCode":404,"error":"Not Found","message":"Agent policy not found"}`}
+			}
+			api := mockFleetResponses(requests)
+			recorder := toolsevents.NewFakeRecorder(10)
+			api.eventRecorder = recorder
+			var gotRevisions []string
+			transport := api.client.Transport
+			api.client.Transport = RoundTripFunc(func(req *http.Request) *http.Response {
+				if req.URL.Path == "/api/fleet/agent_policies/p/full" {
+					gotRevisions = append(gotRevisions, req.URL.Query().Get("revision"))
+				}
+				resp, err := transport.RoundTrip(req)
+				require.NoError(t, err)
+				return resp
+			})
+			esURL := "https://es:9200"
+			if tt.noESURL {
+				esURL = ""
+			}
+			got, err := api.elasticsearchOutputs(context.Background(), "p", esURL, tt.cached)
+			require.Empty(t, api.missingRequests())
+			require.ErrorIs(t, err, tt.wantErr)
+			if !tt.wantCached {
+				require.Equal(t, []string{"3"}, gotRevisions)
+			}
+			want := tt.want
+			if tt.wantErr == nil {
+				// the outputs are identified by the policy revision and Elasticsearch URL they were looked up for
+				want.PolicyID, want.ESURL = "p", esURL
+				if want.Revision == 0 {
+					want.Revision = 3
+				}
+			}
+			assert.Equal(t, want, got)
+			if tt.wantWarningEvent {
+				require.Len(t, recorder.Events, 1)
+				require.Contains(t, <-recorder.Events, "Warning Validation")
+			} else {
+				require.Empty(t, recorder.Events)
+			}
+		})
+	}
+}
+
+func Test_maybeReconcileFleetEnrollment_closesConnections(t *testing.T) {
+	tests := []struct {
+		name          string
+		lookupOutputs bool
+		wantPaths     []string
+	}{
+		{
+			name:      "enrollment only",
+			wantPaths: []string{"/api/fleet/enrollment_api_keys/token"},
+		},
+		{
+			name:          "enrollment and outputs lookup",
+			lookupOutputs: true,
+			wantPaths:     []string{"/api/fleet/enrollment_api_keys/token", "/api/fleet/agent_policies/p", "/api/fleet/agent_policies/p/full"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				openConns atomic.Int32
+				gotPaths  []string
+			)
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPaths = append(gotPaths, r.URL.Path)
+				switch r.URL.Path {
+				case "/api/fleet/enrollment_api_keys/token":
+					_, _ = io.WriteString(w, `{"item":{"id":"token","active":true,"policy_id":"p"}}`)
+				case "/api/fleet/agent_policies/p":
+					_, _ = io.WriteString(w, `{"item":{"id":"p","revision":3}}`)
+				case "/api/fleet/agent_policies/p/full":
+					_, _ = io.WriteString(w, `{"item":{"id":"p","revision":3,"outputs":{"default":{"type":"elasticsearch","hosts":["https://es:9200"]}}}}`)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+				switch state {
+				case http.StateNew:
+					openConns.Add(1)
+				case http.StateClosed, http.StateHijacked:
+					openConns.Add(-1)
+				case http.StateActive, http.StateIdle:
+				}
+			}
+			srv.Start()
+			defer srv.Close()
+
+			agent := v1alpha1.Agent{
+				Name: "agent", Namespace: "ns", Annotations: map[string]string{FleetTokenAnnotation: "token"},
+				Spec: v1alpha1.AgentSpec{
+					Mode:      v1alpha1.AgentFleetMode,
+					PolicyID:  "p",
+					KibanaRef: commonv1.ObjectSelector{Name: "kb", Namespace: "ns"},
+				},
+			}
+			for _, assoc := range agent.GetAssociations() {
+				if assoc.AssociationType() == commonv1.KibanaAssociationType {
+					assoc.SetAssociationConf(&commonv1.AssociationConf{URL: srv.URL, Version: "9.5.0"})
+				}
+			}
+			kb := kbv1.Kibana{
+				Name: "kb", Namespace: "ns",
+				Status: kbv1.KibanaStatus{DeploymentStatus: commonv1.DeploymentStatus{Health: commonv1.GreenHealth}},
+			}
+			params := Params{
+				Context:       t.Context(),
+				Client:        k8s.NewFakeClient(&agent, &kb),
+				EventRecorder: toolsevents.NewFakeRecorder(10),
+				Agent:         agent,
+			}
+
+			results := reconciler.NewResult(params.Context)
+			token, _ := maybeReconcileFleetEnrollment(params, tt.lookupOutputs, "https://es:9200", results)
+			require.False(t, results.HasError())
+			require.False(t, results.HasRequeue())
+			require.Equal(t, "token", token.ID)
+			require.Equal(t, tt.wantPaths, gotPaths)
+
+			// all the connections opened for the Fleet API requests are closed once the enrollment is reconciled
+			require.Eventually(t, func() bool { return openConns.Load() == 0 }, 5*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+func Test_maybeReconcileFleetEnrollment_policyRevisionNotDeployed(t *testing.T) {
+	tests := []struct {
+		name string
+		// cachedRevision is the revision of the outputs stored by a previous reconciliation, none if zero
+		cachedRevision int
+		wantRequeue    bool
+		wantEvents     int
+		wantOutputs    fleetOutputs
+	}{
+		{
+			name:        "no cached outputs: wait for Fleet",
+			wantRequeue: true,
+			wantEvents:  1,
+		},
+		{
+			name:           "cached outputs of a previous revision: reuse them, as the agents still run that revision",
+			cachedRevision: 2,
+			wantOutputs:    fleetOutputs{PolicyID: "p", Revision: 2, ESURL: "https://es:9200", CAKeys: []string{"default"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/fleet/enrollment_api_keys/token":
+					_, _ = io.WriteString(w, `{"item":{"id":"token","active":true,"policy_id":"p"}}`)
+				case "/api/fleet/agent_policies/p":
+					_, _ = io.WriteString(w, `{"item":{"id":"p","revision":3}}`)
+				default:
+					// the current revision of the policy is not deployed
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			agent := v1alpha1.Agent{
+				Name: "agent", Namespace: "ns", Annotations: map[string]string{FleetTokenAnnotation: "token"},
+				Spec: v1alpha1.AgentSpec{
+					Mode:      v1alpha1.AgentFleetMode,
+					PolicyID:  "p",
+					KibanaRef: commonv1.ObjectSelector{Name: "kb", Namespace: "ns"},
+				},
+			}
+			for _, assoc := range agent.GetAssociations() {
+				if assoc.AssociationType() == commonv1.KibanaAssociationType {
+					assoc.SetAssociationConf(&commonv1.AssociationConf{URL: srv.URL, Version: "9.5.0"})
+				}
+			}
+			objs := []client.Object{&agent, &kbv1.Kibana{
+				Name: "kb", Namespace: "ns",
+				Status: kbv1.KibanaStatus{DeploymentStatus: commonv1.DeploymentStatus{Health: commonv1.GreenHealth}},
+			}}
+			if tt.cachedRevision > 0 {
+				value, err := json.Marshal(fleetOutputs{FleetAPI: srv.URL, PolicyID: "p", Revision: tt.cachedRevision, ESURL: "https://es:9200", CAKeys: []string{"default"}})
+				require.NoError(t, err)
+				objs = append(objs, &corev1.Secret{
+					Namespace: "ns", Name: ConfigSecretName("agent"), Annotations: map[string]string{FleetOutputsAnnotationName: string(value)}})
+			}
+			recorder := toolsevents.NewFakeRecorder(10)
+			params := Params{
+				Context:       t.Context(),
+				Client:        k8s.NewFakeClient(objs...),
+				EventRecorder: recorder,
+				Agent:         agent,
+			}
+
+			results := reconciler.NewResult(params.Context)
+			_, outputs := maybeReconcileFleetEnrollment(params, true, "https://es:9200", results)
+			require.False(t, results.HasError())
+			require.Equal(t, tt.wantRequeue, results.HasRequeue())
+			if tt.wantOutputs.PolicyID != "" {
+				tt.wantOutputs.FleetAPI = srv.URL
+			}
+			require.Equal(t, tt.wantOutputs, outputs)
+			close(recorder.Events)
+			var gotEvents []string
+			for e := range recorder.Events {
+				gotEvents = append(gotEvents, e)
+			}
+			require.Len(t, gotEvents, tt.wantEvents)
+			for _, e := range gotEvents {
+				require.Contains(t, e, "Warning Delayed ECK is waiting for Fleet to deploy the agent policy. the current revision of the agent policy is not deployed yet: policy p, revision 3")
+			}
+		})
 	}
 }

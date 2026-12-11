@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"slices"
 	"strings"
 	"testing"
@@ -426,12 +425,11 @@ func Test_reconcileFleetServerClientAuth(t *testing.T) {
 				},
 			}
 
-			configHash := fnv.New32a()
-			results, clientCAsErr := reconcileFleetServerClientAuth(params, tt.clientAuthRequired, tt.fleetCerts, configHash)
+			results, trustBundle, clientCAsErr := reconcileFleetServerClientAuth(params, tt.clientAuthRequired, tt.fleetCerts)
 			require.Equal(t, tt.wantErr, results.HasError(), "unexpected error status in results")
 			require.Equal(t, tt.wantClientCAsErr, clientCAsErr != nil, "unexpected client CAs error")
-			// the trust bundle is written to the config hash, to roll the Pods, if and only if it is reconciled
-			require.Equal(t, tt.wantTrustBundle, configHash.Sum32() != fnv.New32a().Sum32(), "unexpected config hash")
+			// the trust bundle is returned, to be written to the config hash, if and only if it is reconciled
+			require.Equal(t, tt.wantTrustBundle, trustBundle != nil, "unexpected trust bundle")
 			if tt.wantClientCAsWatch {
 				require.Contains(t, dynamicWatches.ConfigMaps.Registrations(), clientCAsWatchKey)
 			} else {
@@ -520,8 +518,13 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 		staleClientCAsWatch bool
 		// configUnwritable makes the reconciliation return before the Pods are reconciled
 		configUnwritable bool
-		extraObjs        []client.Object
-		wantWarning      bool
+		// configRef is the name of the Secret referenced by spec.configRef, if any
+		configRef     string
+		extraObjs     []client.Object
+		wantHTTPCerts bool
+		// wantTrustBundle is true when the client trust bundle is reconciled
+		wantTrustBundle bool
+		wantWarning     bool
 		// wantEvents are expected in the warning events
 		wantEvents []string
 		wantHealth agentv1alpha1.AgentHealth
@@ -532,11 +535,12 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 		wantClientCAsWatch bool
 	}{
 		{
-			name:         "client auth required, version not supported",
-			agentVersion: "8.12.0",
-			clientAuth:   true,
-			wantWarning:  true,
-			wantHealth:   agentv1alpha1.AgentRedHealth,
+			name:          "client auth required, version not supported",
+			agentVersion:  "8.12.0",
+			clientAuth:    true,
+			wantWarning:   true,
+			wantHealth:    agentv1alpha1.AgentRedHealth,
+			wantHTTPCerts: true,
 		},
 		{
 			name:                "client auth required, version not supported: the client CAs watch is kept until it is",
@@ -546,6 +550,7 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 			staleClientCAsWatch: true,
 			wantWarning:         true,
 			wantHealth:          agentv1alpha1.AgentRedHealth,
+			wantHTTPCerts:       true,
 			wantClientCAsWatch:  true,
 		},
 		{
@@ -554,6 +559,8 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 			clientAuth:         true,
 			extraObjs:          readyDeployment("8.13.0"),
 			wantHealth:         agentv1alpha1.AgentGreenHealth,
+			wantHTTPCerts:      true,
+			wantTrustBundle:    true,
 			wantPodsReconciled: true,
 		},
 		{
@@ -562,7 +569,34 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 			clientAuth:         false,
 			extraObjs:          readyDeployment("8.12.0"),
 			wantHealth:         agentv1alpha1.AgentGreenHealth,
+			wantHTTPCerts:      true,
 			wantPodsReconciled: true,
+		},
+		{
+			name:            "client auth required, configRef Secret missing: the certificates are reconciled, not the Pods",
+			agentVersion:    "9.5.0",
+			clientAuth:      true,
+			configRef:       "fleet-server-config",
+			wantErr:         true,
+			wantErrMessages: []string{`secrets "fleet-server-config" not found`},
+			wantHTTPCerts:   true,
+			wantTrustBundle: true,
+		},
+		{
+			name:         "client auth required, configRef Secret malformed with hot-reload: the certificates are reconciled, not the Pods",
+			agentVersion: "9.5.8",
+			clientAuth:   true,
+			configRef:    "fleet-server-config",
+			extraObjs: []client.Object{&corev1.Secret{
+				Name: "fleet-server-config", Namespace: "test",
+				Data: map[string][]byte{ConfigRefFileName: []byte("fleet: [")},
+			}},
+			wantWarning:     true,
+			wantEvents:      []string{"unable to parse agent.yml in configRef secret test/fleet-server-config"},
+			wantErr:         true,
+			wantErrMessages: []string{"unable to parse agent.yml in configRef secret test/fleet-server-config"},
+			wantHTTPCerts:   true,
+			wantTrustBundle: true,
 		},
 		{
 			name:                "not a Fleet Server anymore: the client CAs are not watched anymore",
@@ -581,6 +615,8 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 			extraObjs:          readyDeployment("9.5.0"),
 			wantWarning:        true,
 			wantEvents:         []string{"Client certificate authorities reconciliation error: could not retrieve config map test/client-cas"},
+			wantHTTPCerts:      true,
+			wantTrustBundle:    true,
 			wantHealth:         agentv1alpha1.AgentGreenHealth,
 			wantErr:            true,
 			wantErrMessages:    []string{"could not retrieve config map test/client-cas"},
@@ -596,6 +632,8 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 			extraObjs:          readyDeployment("9.5.0"),
 			wantWarning:        true,
 			wantEvents:         []string{"Client certificate authorities reconciliation error: could not retrieve config map test/client-cas"},
+			wantHTTPCerts:      true,
+			wantTrustBundle:    true,
 			wantErr:            true,
 			wantErrMessages:    []string{"could not retrieve config map test/client-cas", "cannot write the config"},
 			wantClientCAsWatch: true,
@@ -621,6 +659,9 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 			}
 			if tt.missingClientCAs {
 				agentObj.Spec.HTTP.TLS.Client.CertificateAuthorities = commonv1.ConfigMapRef{ConfigMapName: "client-cas"}
+			}
+			if tt.configRef != "" {
+				agentObj.Spec.ConfigRef = &commonv1.ConfigSource{SecretName: tt.configRef}
 			}
 			if tt.staleClientCAsWatch {
 				require.NoError(t, dynamicWatches.ConfigMaps.AddHandler(watches.NamedWatch[*corev1.ConfigMap]{
@@ -680,6 +721,12 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 			}
 			assert.Equal(t, tt.wantClientCAsWatch, slices.Contains(dynamicWatches.ConfigMaps.Registrations(), clientCAsWatchKey),
 				"unexpected client CAs watch")
+			var httpCerts corev1.Secret
+			err = fakeClient.Get(t.Context(), types.NamespacedName{Namespace: "test", Name: certificates.InternalCertsSecretName(Namer, agentObj.Name)}, &httpCerts)
+			assert.Equal(t, tt.wantHTTPCerts, err == nil, "unexpected HTTP certificates reconciliation")
+			var trustBundle corev1.Secret
+			err = fakeClient.Get(t.Context(), types.NamespacedName{Namespace: "test", Name: certificates.ClientCertTrustBundleSecretName(Namer, agentObj.Name)}, &trustBundle)
+			assert.Equal(t, tt.wantTrustBundle, err == nil, "unexpected trust bundle reconciliation")
 			// the Deployment is created empty, its Pod template is set if the Pods are reconciled
 			var deployment appsv1.Deployment
 			err = fakeClient.Get(t.Context(), types.NamespacedName{Namespace: "test", Name: "fleet-server-agent"}, &deployment)
