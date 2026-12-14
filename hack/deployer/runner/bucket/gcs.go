@@ -22,6 +22,8 @@ type GCSManager struct {
 	cfg          Config
 	project      string
 	storageClass string
+	// envs are extra environment variables, keyed by name, set on every gcloud command run by this manager.
+	envs map[string]string
 }
 
 var _ Manager = &GCSManager{}
@@ -34,6 +36,23 @@ func NewGCSManager(cfg Config, project, storageClass string) *GCSManager {
 		project:      project,
 		storageClass: storageClass,
 	}
+}
+
+// WithVariable sets an extra environment variable on every gcloud command run by this manager.
+func (g *GCSManager) WithVariable(name, value string) *GCSManager {
+	if g.envs == nil {
+		g.envs = map[string]string{}
+	}
+	g.envs[name] = value
+	return g
+}
+
+func (g *GCSManager) gcloud(command string) *exec.Command {
+	cmd := exec.NewCommand(command)
+	for name, value := range g.envs {
+		cmd = cmd.WithVariable(name, value)
+	}
+	return cmd
 }
 
 func (g *GCSManager) serviceAccountName() string {
@@ -79,7 +98,7 @@ func (g *GCSManager) isKeyValid() bool {
 		`gcloud iam service-accounts keys list --iam-account=%s --project %s --managed-by=user --format="value(name,validBeforeTime)"`,
 		g.serviceAccountEmail(), g.project,
 	)
-	output, err := exec.NewCommand(listCmd).WithoutStreaming().Output()
+	output, err := g.gcloud(listCmd).WithoutStreaming().Output()
 	if err != nil {
 		log.Printf("Warning: could not list keys for service account %s: %v", g.serviceAccountEmail(), err)
 		return false
@@ -170,7 +189,7 @@ func (g *GCSManager) createBucket() error {
 
 	// Check if bucket already exists
 	checkCmd := fmt.Sprintf("gcloud storage buckets describe gs://%s --project %s", g.cfg.Name, g.project)
-	output, err := exec.NewCommand(checkCmd).WithoutStreaming().Output()
+	output, err := g.gcloud(checkCmd).WithoutStreaming().Output()
 	if err == nil {
 		log.Printf("Bucket %s already exists, skipping creation", g.cfg.Name)
 		return nil
@@ -190,7 +209,7 @@ func (g *GCSManager) createBucket() error {
 		"gcloud storage buckets create gs://%s --project %s --location %s --uniform-bucket-level-access%s",
 		g.cfg.Name, g.project, g.cfg.Region, storageClassArg,
 	)
-	if err := exec.NewCommand(createCmd).Run(); err != nil {
+	if err := g.gcloud(createCmd).Run(); err != nil {
 		return err
 	}
 
@@ -214,7 +233,7 @@ func (g *GCSManager) labelBucket() error {
 		"gcloud storage buckets update gs://%s --project %s --update-labels=%s",
 		g.cfg.Name, g.project, strings.Join(labelParts, ","),
 	)
-	return exec.NewCommand(cmd).Run()
+	return g.gcloud(cmd).Run()
 }
 
 // blockPublicAccess ensures public access prevention is enabled on the bucket.
@@ -226,7 +245,7 @@ func (g *GCSManager) blockPublicAccess() error {
 		"gcloud storage buckets update gs://%s --public-access-prevention",
 		g.cfg.Name,
 	)
-	return exec.NewCommand(cmd).Run()
+	return g.gcloud(cmd).Run()
 }
 
 func (g *GCSManager) createServiceAccountAndKey() (string, error) {
@@ -237,7 +256,7 @@ func (g *GCSManager) createServiceAccountAndKey() (string, error) {
 
 	// Check if service account already exists
 	checkCmd := fmt.Sprintf("gcloud iam service-accounts describe %s --project %s", saEmail, g.project)
-	output, err := exec.NewCommand(checkCmd).WithoutStreaming().Output()
+	output, err := g.gcloud(checkCmd).WithoutStreaming().Output()
 	switch {
 	case err == nil:
 		log.Printf("Service account %s already exists, skipping creation", saName)
@@ -249,7 +268,7 @@ func (g *GCSManager) createServiceAccountAndKey() (string, error) {
 			`gcloud iam service-accounts create %s --display-name="Bucket SA for %s" --description="Managed by eck-deployer. Bucket: %s" --project %s`,
 			saName, g.cfg.Name, g.cfg.Name, g.project,
 		)
-		if err := exec.NewCommand(createCmd).Run(); err != nil {
+		if err := g.gcloud(createCmd).Run(); err != nil {
 			return "", fmt.Errorf("while creating service account: %w", err)
 		}
 	default:
@@ -264,7 +283,7 @@ func (g *GCSManager) createServiceAccountAndKey() (string, error) {
 		`gcloud storage buckets add-iam-policy-binding gs://%s --member="serviceAccount:%s" --role="roles/storage.objectAdmin"`,
 		g.cfg.Name, saEmail,
 	)
-	if _, err := retry(bindCmd, 5, 10*time.Second, true); err != nil {
+	if _, err := g.retry(bindCmd, 5, 10*time.Second, true); err != nil {
 		return "", fmt.Errorf("while granting bucket IAM binding: %w", err)
 	}
 
@@ -293,7 +312,7 @@ func (g *GCSManager) createServiceAccountAndKey() (string, error) {
 	)
 	// WithoutStreaming: the key is written to the file, not stdout. Suppress streaming
 	// to avoid leaking verbose gcloud output (e.g. when CLOUDSDK_CORE_LOG_HTTP is set).
-	if err := exec.NewCommand(keyCmd).WithoutStreaming().Run(); err != nil {
+	if err := g.gcloud(keyCmd).WithoutStreaming().Run(); err != nil {
 		os.Remove(filepath.Clean(keyFile.Name()))
 		return "", fmt.Errorf("while creating service account key: %w", err)
 	}
@@ -309,7 +328,7 @@ func (g *GCSManager) deleteExistingKeys() error {
 	)
 	// Retry to handle GCP IAM eventual consistency: a newly created service account may not
 	// be immediately visible to the keys API even after the IAM binding step succeeded.
-	output, err := retry(listCmd, 5, 10*time.Second, false)
+	output, err := g.retry(listCmd, 5, 10*time.Second, false)
 	if err != nil {
 		return fmt.Errorf("while listing keys for service account %s: %w", saEmail, err)
 	}
@@ -319,7 +338,7 @@ func (g *GCSManager) deleteExistingKeys() error {
 			"gcloud iam service-accounts keys delete %s --iam-account=%s --project %s --quiet",
 			keyID, saEmail, g.project,
 		)
-		if err := exec.NewCommand(delCmd).WithoutStreaming().Run(); err != nil {
+		if err := g.gcloud(delCmd).WithoutStreaming().Run(); err != nil {
 			return fmt.Errorf("while deleting key %s for service account %s: %w", keyID, saEmail, err)
 		}
 	}
@@ -336,7 +355,7 @@ func (g *GCSManager) deleteServiceAccount() error {
 		`gcloud iam service-accounts describe %s --project %s --format="value(displayName)"`,
 		saEmail, g.project,
 	)
-	output, err := exec.NewCommand(descCmd).WithoutStreaming().Output()
+	output, err := g.gcloud(descCmd).WithoutStreaming().Output()
 	if err != nil {
 		if isNotFound(output, "NOT_FOUND", "PERMISSION_DENIED") {
 			// GCP returns PERMISSION_DENIED instead of NOT_FOUND when the caller
@@ -357,7 +376,7 @@ func (g *GCSManager) deleteServiceAccount() error {
 
 	log.Printf("Deleting GCS service account %s...", saEmail)
 	cmd := fmt.Sprintf("gcloud iam service-accounts delete %s --quiet --project %s", saEmail, g.project)
-	if err := exec.NewCommand(cmd).Run(); err != nil {
+	if err := g.gcloud(cmd).Run(); err != nil {
 		return fmt.Errorf("while deleting service account %s: %w", saEmail, err)
 	}
 	return nil
@@ -369,7 +388,7 @@ func (g *GCSManager) deleteBucket() error {
 		`gcloud storage buckets describe gs://%s --project %s --format="value(labels.%s)"`,
 		g.cfg.Name, g.project, managedByTag,
 	)
-	output, err := exec.NewCommand(descCmd).WithoutStreaming().Output()
+	output, err := g.gcloud(descCmd).WithoutStreaming().Output()
 	if err != nil {
 		// "NOT_FOUND" is the GCP API error code, "not found" is the human-readable
 		// message used by newer gcloud CLI versions (e.g. "gs://bucket not found: 404").
@@ -390,7 +409,7 @@ func (g *GCSManager) deleteBucket() error {
 	log.Printf("Deleting GCS bucket %s and its contents...", g.cfg.Name)
 	// --recursive on a bucket URI removes all objects and the bucket itself.
 	cmd := fmt.Sprintf("gcloud storage rm --recursive gs://%s --project %s", g.cfg.Name, g.project)
-	if err := exec.NewCommand(cmd).Run(); err != nil {
+	if err := g.gcloud(cmd).Run(); err != nil {
 		return fmt.Errorf("while deleting bucket %s: %w", g.cfg.Name, err)
 	}
 	return nil
@@ -399,13 +418,13 @@ func (g *GCSManager) deleteBucket() error {
 // retry runs a command up to maxAttempts times, sleeping between attempts.
 // This is useful when a GCP resource was just created and may not have propagated yet.
 // It returns the output of command
-func retry(cmd string, maxAttempts int, sleep time.Duration, stream bool) (string, error) {
+func (g *GCSManager) retry(cmd string, maxAttempts int, sleep time.Duration, stream bool) (string, error) {
 	var (
 		output string
 		err    error
 	)
 	for i := range maxAttempts {
-		command := exec.NewCommand(cmd)
+		command := g.gcloud(cmd)
 		if !stream {
 			command = command.WithoutStreaming()
 		}
