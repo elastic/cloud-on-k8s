@@ -69,7 +69,9 @@ _eck_auth_gcp_wif() {
                     cat <<'EOF'
 token=""
 for attempt in 1 2 3; do
-    if token="$(buildkite-agent oidc request-token --audience "$AUDIENCE" --lifetime 300 | tr -d '\r\n')" && [[ -n "$token" ]]; then
+    # Suppress stderr: gcloud merges stderr into stdout before parsing the AIP-4117 JSON response,
+    # so error text from a retried attempt would corrupt the JSON emitted by a later successful attempt.
+    if token="$(buildkite-agent oidc request-token --audience "$AUDIENCE" --lifetime 300 2>/dev/null | tr -d '\r\n')" && [[ -n "$token" ]]; then
         printf '{"version":1,"success":true,"token_type":"urn:ietf:params:oauth:token-type:jwt","id_token":"%s","expiration_time":%d}\n' "$token" "$(($(date +%s) + 270))"
         exit 0
     fi
