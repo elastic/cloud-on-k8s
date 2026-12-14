@@ -60,9 +60,9 @@ CMD ["manager"]
 # ---------------------------------------------
 
 # ---------------------------------------------
-# ubi - Image that uses ubi-micro as base
-# https://catalog.redhat.com/en/software/containers/ubi9/ubi-micro/615bdf943f6014fa45ae1b58
-FROM registry.access.redhat.com/ubi9/ubi-micro:9.9-1794478307 AS ubi
+# ubi - Image that uses Red Hat Hardened Images (RHHI) static as base
+# https://catalog.redhat.com/en/software/containers/hi/static/6a16389952373d5696676958
+FROM registry.access.redhat.com/hi/static:latest-1796953552@sha256:695d6cfa709e0ffd52d0917a984f5196bef0c08014b514b564b5620174668194 AS ubi
 
 ARG VERSION
 
@@ -77,14 +77,12 @@ LABEL name="Elastic Cloud on Kubernetes" \
       description="Elastic Cloud on Kubernetes automates the deployment, provisioning, management, and orchestration of Elasticsearch, Kibana, APM Server, Beats, and Enterprise Search on Kubernetes" \
       io.k8s.description="Elastic Cloud on Kubernetes automates the deployment, provisioning, management, and orchestration of Elasticsearch, Kibana, APM Server, Beats, and Enterprise Search on Kubernetes"
 
-COPY --from=builder /go/src/github.com/elastic/cloud-on-k8s/elastic-operator .
+COPY --from=builder /go/src/github.com/elastic/cloud-on-k8s/elastic-operator /elastic-operator
 COPY --from=builder /go/src/github.com/elastic/cloud-on-k8s/eck.yaml         /conf/eck.yaml
 
 # Copy NOTICE.txt and LICENSE.txt into the image
 COPY *.txt /licenses/
 
-USER 1001
-
-ENTRYPOINT ["./elastic-operator"]
+ENTRYPOINT ["/elastic-operator"]
 CMD ["manager"]
 # ---------------------------------------------
