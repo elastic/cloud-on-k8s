@@ -7,7 +7,6 @@ package runner
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -209,7 +208,7 @@ func (k *K3dDriver) GetCredentials() error {
 
 func (k *K3dDriver) createTmpStorageClass() (string, error) {
 	tmpFile := filepath.Join(os.TempDir(), storageClassFileName)
-	err := os.WriteFile(tmpFile, []byte(storageClass), fs.ModePerm)
+	err := os.WriteFile(tmpFile, []byte(storageClass), 0o600)
 	return tmpFile, err
 }
 

@@ -21,7 +21,7 @@ RUN OCP_MAJOR="${CLIENT_VERSION%%.*}" && \
     mv ccoctl /usr/local/bin/ccoctl && \
     rm ccoctl.tar.gz
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1796160797
+FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1796881798
 COPY --from=builder /usr/local/bin/openshift-install .
 COPY --from=builder /usr/local/bin/oc .
 COPY --from=builder /usr/local/bin/ccoctl .
