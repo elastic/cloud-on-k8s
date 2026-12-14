@@ -131,11 +131,12 @@ plans:
   clientVersion: 5.0.2
   provider: ocp
   machineType: e2-standard-8
-  serviceAccount: true
+  serviceAccount: false
   diskSetup: kubectl apply -k hack/deployer/config/local-disks-ocp
   ocp:
     region: europe-west1
     nodeCount: 3
+    impersonateServiceAccount: k8s-operator-ocp-dev@elastic-cloud-dev.iam.gserviceaccount.com
 - id: eks-ci
   operation: create
   clusterName: ci

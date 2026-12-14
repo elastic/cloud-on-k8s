@@ -61,6 +61,31 @@ Deployer is the provisioning tool that aims to be the interface to multiple Kube
   Cluster deletion and periodic cleanup scan every configured region. If all
   regions fail, the creation errors are returned.
 
+* OCP
+
+  * Install [Google Cloud SDK](https://cloud.google.com/sdk/install)
+  * Log in with your personal account (`gcloud auth login`) and make it the active account. The `ocp-dev` plan rejects service accounts and does not use the Vault service account key.
+  * Make sure you have `roles/iam.serviceAccountTokenCreator` on `k8s-operator-ocp-dev@elastic-cloud-dev.iam.gserviceaccount.com`. The deployer impersonates this service account for every GCP call.
+  * Set `GCLOUD_PROJECT` to the name of the GCloud project you wish to use
+  * (optional) Set `CLOUDSDK_CONFIG` as for GKE
+  * Run from the [project root](/):
+
+    ```bash
+    make switch-ocp bootstrap-cloud
+    ```
+
+  The deployer creates or refreshes your Application Default Credentials (`gcloud auth application-default login`) when they are missing or expired, and sets their quota project to `GCLOUD_PROJECT`.
+
+  The `ocp-dev` plan installs OpenShift with `credentialsMode: Manual` and GCP Workload Identity, set up with `ccoctl`. No long-lived GCP credentials are stored in the cluster. To impersonate a different service account, set `impersonateServiceAccount` in the `ocp` overrides of `hack/deployer/config/deployer-config-ocp.yml`:
+
+    ```yaml
+    overrides:
+      ocp:
+        impersonateServiceAccount: <service-account-email>
+    ```
+
+  If a create fails after `ccoctl` has run, run `make delete-cloud` before you retry. The deployer refuses to create the cluster again while Workload Identity resources from the earlier attempt still exist.
+
 * AKS
 
   * Install [Azure CLI](https://docs.microsoft.com/en-us/cli/azure/install-azure-cli?view=azure-cli-latest)
