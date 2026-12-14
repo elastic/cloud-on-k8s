@@ -5319,11 +5319,11 @@ limitations under the License.
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/api
-Version : v0.37.2
-Time    : 2026-10-28T07:53:31Z
+Version : v0.37.4
+Time    : 2026-12-09T03:36:29Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/api@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/api@v0.37.4/LICENSE:
 
 
                                  Apache License
@@ -5531,11 +5531,11 @@ Contents of probable licence file $GOMODCACHE/k8s.io/api@v0.37.2/LICENSE:
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/apimachinery
-Version : v0.37.2
-Time    : 2026-10-28T07:33:28Z
+Version : v0.37.4
+Time    : 2026-12-09T03:20:51Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/apimachinery@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/apimachinery@v0.37.4/LICENSE:
 
 
                                  Apache License
@@ -5743,11 +5743,11 @@ Contents of probable licence file $GOMODCACHE/k8s.io/apimachinery@v0.37.2/LICENS
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/client-go
-Version : v0.37.2
-Time    : 2026-10-28T08:22:09Z
+Version : v0.37.4
+Time    : 2026-12-09T04:00:45Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/client-go@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/client-go@v0.37.4/LICENSE:
 
 
                                  Apache License
@@ -6156,11 +6156,11 @@ third-party archives.
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/utils
-Version : v0.0.0-20261023123148-ca04ba58ecab
-Time    : 2026-10-23T12:31:48Z
+Version : v0.0.0-20261209134722-0fdc4ec4e9cd
+Time    : 2026-12-09T13:47:22Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/utils@v0.0.0-20261023123148-ca04ba58ecab/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/utils@v0.0.0-20261209134722-0fdc4ec4e9cd/LICENSE:
 
 
                                  Apache License
@@ -35527,11 +35527,11 @@ Contents of probable licence file $GOMODCACHE/k8s.io/kube-openapi@v0.0.0-2026072
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/streaming
-Version : v0.37.2
-Time    : 2026-08-09T03:36:46Z
+Version : v0.37.4
+Time    : 2026-12-04T17:29:15Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/streaming@v0.37.2/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/streaming@v0.37.4/LICENSE:
 
 
                                  Apache License
