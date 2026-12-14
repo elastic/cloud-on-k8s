@@ -16,23 +16,25 @@ import (
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/license"
+	essettings "github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/settings"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
-func Test_noUnsupportedSettings(t *testing.T) {
+func Test_settingsWarningsAndErrors(t *testing.T) {
 	tests := []struct {
 		name         string
 		es           esv1.Elasticsearch
-		expectErrors bool
+		wantWarnings []string
+		// wantErrorFields are the fields of the expected Invalid errors
+		wantErrorFields []string
 	}{
 
 		{
-			name:         "no settings OK",
-			es:           es("7.0.0"),
-			expectErrors: false,
+			name: "no settings OK",
+			es:   es("7.0.0"),
 		},
 		{
-			name: "warn of unsupported setting FAIL",
+			name: "unsupported setting is a warning",
 			es: esv1.Elasticsearch{
 				Spec: esv1.ElasticsearchSpec{
 					Version: "7.0.0",
@@ -48,10 +50,12 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: true,
+			wantWarnings: []string{
+				"spec.nodeSets[0].config.cluster.initial_master_nodes: " + essettings.UnsupportedConfigMsg,
+			},
 		},
 		{
-			name: "warn of unsupported in multiple nodes FAIL",
+			name: "unsupported settings in multiple nodes are warnings",
 			es: esv1.Elasticsearch{
 				Spec: esv1.ElasticsearchSpec{
 					Version: "7.0.0",
@@ -73,7 +77,10 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: true,
+			wantWarnings: []string{
+				"spec.nodeSets[0].config.cluster.initial_master_nodes: " + essettings.UnsupportedConfigMsg,
+				"spec.nodeSets[1].config.xpack.security.transport.ssl.verification_mode: " + essettings.UnsupportedConfigMsg,
+			},
 		},
 		{
 			name: "non unsupported setting OK",
@@ -91,7 +98,6 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: false,
 		},
 		{
 			name: "supported settings with unsupported string prefix OK",
@@ -109,7 +115,6 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: false,
 		},
 		{
 			name: "settings are canonicalized before validation",
@@ -130,7 +135,9 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: true,
+			wantWarnings: []string{
+				"spec.nodeSets[0].config.cluster.initial_master_nodes: " + essettings.UnsupportedConfigMsg,
+			},
 		},
 		{
 			name: "client auth setting optional OK",
@@ -148,10 +155,9 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: false,
 		},
 		{
-			name: "client auth setting required yields forbidden field error for warning split",
+			name: "client auth setting required is a warning",
 			es: esv1.Elasticsearch{
 				Spec: esv1.ElasticsearchSpec{
 					Version: "7.0.0",
@@ -166,7 +172,9 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: true,
+			wantWarnings: []string{
+				"spec.nodeSets[0].config.xpack.security.http.ssl.client_authentication: " + essettings.UnsupportedClientAuthenticationMsg,
+			},
 		},
 		{
 			name: "reserved eck_managed_pki realm name (flat key) is rejected",
@@ -185,7 +193,9 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: true,
+			wantErrorFields: []string{
+				"spec.nodeSets[0].config.xpack.security.authc.realms.pki.eck_managed_pki",
+			},
 		},
 		{
 			name: "reserved eck_managed_pki realm name (nested key) is rejected",
@@ -214,7 +224,9 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: true,
+			wantErrorFields: []string{
+				"spec.nodeSets[0].config.xpack.security.authc.realms.pki.eck_managed_pki",
+			},
 		},
 		{
 			name: "other pki realm name is allowed",
@@ -233,7 +245,6 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: false,
 		},
 		{
 			name: "reserved eck_managed_pki realm order is rejected",
@@ -252,7 +263,9 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: true,
+			wantErrorFields: []string{
+				"spec.nodeSets[0].config.xpack.security.authc.realms.jwt.my_jwt.order",
+			},
 		},
 		{
 			name: "eck_managed_pki realm name is allowed when PKI is disabled",
@@ -270,7 +283,6 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: false,
 		},
 		{
 			name: "eck_managed_pki realm order is allowed when PKI is disabled",
@@ -288,79 +300,32 @@ func Test_noUnsupportedSettings(t *testing.T) {
 					},
 				},
 			},
-			expectErrors: false,
+		},
+		{
+			name: "unparseable config is rejected",
+			es: esv1.Elasticsearch{
+				Spec: esv1.ElasticsearchSpec{
+					Version: "9.6.0",
+					NodeSets: []esv1.NodeSet{
+						{Config: &commonv1.Config{Data: map[string]any{"a": "b", "a.c": "d"}}},
+					},
+				},
+			},
+			wantErrorFields: []string{"spec.nodeSets[0].config"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			actual := noUnsupportedSettings(tt.es)
-			actualErrors := len(actual) > 0
-			if tt.expectErrors != actualErrors {
-				t.Errorf("failed noUnsupportedSettings(). Name: %v, actual %v, wanted: %v, value: %v", tt.name, actual, tt.expectErrors, tt.es.Spec.Version)
+			admissionWarnings, errs := settingsWarningsAndErrors(tt.es)
+			require.Equal(t, tt.wantWarnings, []string(admissionWarnings))
+			var errorFields []string
+			for _, e := range errs {
+				require.Equal(t, field.ErrorTypeInvalid, e.Type, "error: %v", e)
+				errorFields = append(errorFields, e.Field)
 			}
+			require.Equal(t, tt.wantErrorFields, errorFields)
 		})
 	}
-}
-
-func Test_settingsWarningsAndErrors(t *testing.T) {
-	t.Run("forbidden reserved keys stay warnings only", func(t *testing.T) {
-		es := esv1.Elasticsearch{
-			Spec: esv1.ElasticsearchSpec{
-				Version: "8.16.0",
-				NodeSets: []esv1.NodeSet{{
-					Count: 1,
-					Config: &commonv1.Config{
-						Data: map[string]any{
-							esv1.ClusterInitialMasterNodes: "foo",
-						},
-					},
-				}},
-			},
-		}
-		warns, blocking := settingsWarningsAndErrors(es)
-		require.Empty(t, blocking)
-		require.Len(t, warns, 1)
-		require.Contains(t, warns[0], unsupportedConfigErrMsg)
-	})
-	t.Run("mandatory client authentication is warning only", func(t *testing.T) {
-		es := esv1.Elasticsearch{
-			Spec: esv1.ElasticsearchSpec{
-				Version: "8.16.0",
-				NodeSets: []esv1.NodeSet{{
-					Count: 1,
-					Config: &commonv1.Config{
-						Data: map[string]any{
-							esv1.XPackSecurityHttpSslClientAuthentication: "required",
-						},
-					},
-				}},
-			},
-		}
-		warns, blocking := settingsWarningsAndErrors(es)
-		require.Empty(t, blocking)
-		require.Len(t, warns, 1)
-		require.Contains(t, warns[0], unsupportedClientAuthenticationMsg)
-	})
-	t.Run("reserved eck_managed_pki realm name is a blocking error", func(t *testing.T) {
-		es := esv1.Elasticsearch{
-			Spec: esv1.ElasticsearchSpec{
-				Version: "9.6.0",
-				Auth:    esv1.Auth{PKI: esv1.PKIRealm{Enabled: true}},
-				NodeSets: []esv1.NodeSet{{
-					Count: 1,
-					Config: &commonv1.Config{
-						Data: map[string]any{
-							esv1.XPackSecurityAuthcRealmsPKIECKPKIOrder: 1,
-						},
-					},
-				}},
-			},
-		}
-		warns, blocking := settingsWarningsAndErrors(es)
-		require.Empty(t, warns)
-		require.Len(t, blocking, 1)
-		require.Contains(t, blocking[0].Detail, "eck_managed_pki")
-	})
 }
 
 func Test_validateReservedPKIRealmInPolicyConfig(t *testing.T) {
