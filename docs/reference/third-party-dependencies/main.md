@@ -58,11 +58,11 @@ This page lists the third-party dependencies used to build {{eck}} from the main
 | [golang.org/x/crypto](https://golang.org/x/crypto) | v0.61.0 | BSD-3-Clause |
 | [google.golang.org/api](https://google.golang.org/api) | v0.318.0 | BSD-3-Clause |
 | [gopkg.in/yaml.v3](https://gopkg.in/yaml.v3) | v3.0.1 | MIT |
-| [k8s.io/api](https://github.com/kubernetes/api) | v0.37.3 | Apache-2.0 |
-| [k8s.io/apimachinery](https://github.com/kubernetes/apimachinery) | v0.37.3 | Apache-2.0 |
-| [k8s.io/client-go](https://github.com/kubernetes/client-go) | v0.37.3 | Apache-2.0 |
+| [k8s.io/api](https://github.com/kubernetes/api) | v0.37.4 | Apache-2.0 |
+| [k8s.io/apimachinery](https://github.com/kubernetes/apimachinery) | v0.37.4 | Apache-2.0 |
+| [k8s.io/client-go](https://github.com/kubernetes/client-go) | v0.37.4 | Apache-2.0 |
 | [k8s.io/klog/v2](https://github.com/kubernetes/klog) | v2.140.0 | Apache-2.0 |
-| [k8s.io/utils](https://github.com/kubernetes/utils) | v0.0.0-20261203222508-229abab9d2c4 | Apache-2.0 |
+| [k8s.io/utils](https://github.com/kubernetes/utils) | v0.0.0-20261209134722-0fdc4ec4e9cd | Apache-2.0 |
 | [sigs.k8s.io/controller-runtime](https://sigs.k8s.io/controller-runtime) | v0.25.3 | Apache-2.0 |
 | [sigs.k8s.io/controller-tools](https://sigs.k8s.io/controller-tools) | v0.23.0 | Apache-2.0 |
 | [sigs.k8s.io/structured-merge-diff/v7](https://sigs.k8s.io/structured-merge-diff/v7) | v7.0.1 | Apache-2.0 |
@@ -278,7 +278,7 @@ This page lists the third-party dependencies used to build {{eck}} from the main
 | [k8s.io/component-base](https://github.com/kubernetes/component-base) | v0.37.0 | Apache-2.0 |
 | [k8s.io/gengo/v2](https://github.com/kubernetes/gengo) | v2.0.0-20260408192533-25e2208e0dc3 | Apache-2.0 |
 | [k8s.io/kube-openapi](https://github.com/kubernetes/kube-openapi) | v0.0.0-20260721132016-d427ff9ee9ad | Apache-2.0 |
-| [k8s.io/streaming](https://github.com/kubernetes/streaming) | v0.37.3 | Apache-2.0 |
+| [k8s.io/streaming](https://github.com/kubernetes/streaming) | v0.37.4 | Apache-2.0 |
 | [sigs.k8s.io/apiserver-network-proxy/konnectivity-client](https://sigs.k8s.io/apiserver-network-proxy/konnectivity-client) | v0.36.0 | Apache-2.0 |
 | [sigs.k8s.io/json](https://sigs.k8s.io/json) | v0.0.0-20250730193827-2d320260d730 | Apache-2.0 |
 | [sigs.k8s.io/randfill](https://sigs.k8s.io/randfill) | v1.0.0 | Apache-2.0 |
