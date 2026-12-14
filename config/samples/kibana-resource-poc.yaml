@@ -1,0 +1,57 @@
+# PoC: Declarative Kibana resources managed via generic KibanaResource CRs.
+# ECK treats `spec.body` (or `spec.configMapRef`) as opaque JSON and forwards it to Kibana's
+# stateless ResourceKind API (`PUT/DELETE /internal/resources/{kind}/{id}`).
+apiVersion: kibana.k8s.elastic.co/v1alpha1
+kind: KibanaResource
+metadata:
+  name: marketing-space
+  namespace: default
+spec:
+  kibanaRef:
+    name: quickstart
+  kind: space
+  id: marketing
+  body:
+    id: marketing
+    name: Marketing
+    description: Dashboards and data views for the Marketing team
+    initials: MK
+    color: "#00bfb3"
+---
+apiVersion: kibana.k8s.elastic.co/v1alpha1
+kind: KibanaResource
+metadata:
+  name: marketing-logs-dataview
+  namespace: default
+spec:
+  kibanaRef:
+    name: quickstart
+  kind: data_view
+  id: marketing-logs
+  spaces:
+    - marketing
+  managed: true
+  body:
+    id: marketing-logs
+    name: Marketing Logs
+    title: "logs-marketing-*"
+    timeFieldName: "@timestamp"
+---
+apiVersion: kibana.k8s.elastic.co/v1alpha1
+kind: KibanaResource
+metadata:
+  name: marketing-overview-dashboard
+  namespace: default
+spec:
+  kibanaRef:
+    name: quickstart
+  kind: dashboard
+  id: marketing-overview
+  spaces:
+    - marketing
+  # Optional per-resource API key Secret (solves #28316 privilege escalation for executable kinds)
+  # authSecretRef:
+  #   name: marketing-kibana-api-key
+  body:
+    title: Marketing Overview
+    panels: []
