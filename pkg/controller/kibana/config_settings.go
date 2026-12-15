@@ -461,6 +461,8 @@ func injectFleetOutputClientCerts(cfg *settings.CanonicalConfig, esURL string) e
 // ssl.certificate_authorities into any xpack.fleet.outputs entry that is of type "elasticsearch"
 // and whose hosts list contains the given esURL. The CA path is constructed from the ES association
 // ref to match the mount path inside fleet-managed Agent pods. User-provided values are preserved.
+// Outputs whose effective ssl.verification_mode is "none" are skipped: the CA is not used to verify
+// the server, and clients that do not mount the CA path would fail to load it.
 func injectFleetOutputCertificateAuthorities(cfg *settings.CanonicalConfig, esURL string, esAssoc commonv1.Association) error {
 	ucfgCfg := (*ucfg.Config)(cfg)
 	opts := settings.Options
@@ -485,6 +487,10 @@ func injectFleetOutputCertificateAuthorities(cfg *settings.CanonicalConfig, esUR
 			continue
 		}
 
+		if outputVerificationMode(output) == "none" {
+			continue
+		}
+
 		outputCanonical := (*settings.CanonicalConfig)(output)
 
 		if err := outputCanonical.AppendString("ssl.certificate_authorities", caPath); err != nil {
@@ -493,6 +499,18 @@ func injectFleetOutputCertificateAuthorities(cfg *settings.CanonicalConfig, esUR
 	}
 
 	return nil //nolint:nilerr
+}
+
+// outputVerificationMode returns the ssl.verification_mode that Fleet sends to Agents for the given
+// preconfigured output. Fleet merges the free-form "config" map over the top-level "ssl" field, so
+// config.ssl.verification_mode takes precedence. It returns an empty string if neither is set.
+func outputVerificationMode(output *ucfg.Config) string {
+	opts := settings.Options
+	if mode, err := output.String("config.ssl.verification_mode", -1, opts...); err == nil {
+		return mode
+	}
+	mode, _ := output.String("ssl.verification_mode", -1, opts...)
+	return mode
 }
 
 func outputHostsContain(output *ucfg.Config, esURL string) bool {
