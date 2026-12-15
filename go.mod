@@ -5,7 +5,7 @@ go 1.27
 toolchain go1.27.5
 
 require (
-	cloud.google.com/go/auth v0.24.6
+	cloud.google.com/go/auth v0.24.7
 	cloud.google.com/go/storage v1.71.1
 	dario.cat/mergo v1.0.2
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.8.4
