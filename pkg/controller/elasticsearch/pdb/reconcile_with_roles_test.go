@@ -252,6 +252,32 @@ func TestReconcileRoleSpecificPDBs(t *testing.T) {
 				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 1),
 			},
 		},
+		{
+			name: "in-place upgrade of legacy maxUnavailable PDB: only the spec differs, template hash must trigger the update",
+			args: func() args {
+				builder := NewBuilder("cluster").
+					WithNamespace("ns").
+					WithNodeSet("master1", 1, esv1.MasterRole)
+				meta := metadata.Propagate(&defaultEs, metadata.Metadata{Labels: defaultEs.GetIdentityLabels()})
+				// Build the PDB as the current code expects it (same name, labels, selector and ownerRef),
+				// then switch the spec to the legacy maxUnavailable: 0 form written by ECK 3.2 to 3.5.
+				pdbs, err := expectedRolePDBs(context.Background(), defaultEs, builder.GetStatefulSets(), meta)
+				require.NoError(t, err)
+				require.Len(t, pdbs, 1)
+				legacy := pdbs[0]
+				legacy.Spec.MinAvailable = nil
+				legacy.Spec.MaxUnavailable = &intstr.IntOrString{Type: intstr.Int, IntVal: 0}
+				return args{
+					initObjs: []client.Object{withHashLabel(legacy)},
+					es:       defaultEs,
+					builder:  builder,
+				}
+			}(),
+			wantedPDBs: []*policyv1.PodDisruptionBudget{
+				// Unhealthy es cluster; 0 disruptions allowed
+				rolePDB("cluster", "ns", esv1.MasterRole, []string{"master1"}, 1),
+			},
+		},
 	}
 
 	for _, tt := range tests {
