@@ -505,7 +505,8 @@ func injectFleetOutputCertificateAuthorities(cfg *settings.CanonicalConfig, esUR
 // outputDisablesVerification returns true if Agents get ssl.verification_mode "none" for the output, or never
 // receive the injected CA anyway. Depending on the Kibana version, a top-level "ssl" replaces the
 // "config" map's ssl, is ignored for Elasticsearch outputs, or is merged with it. So an output only counts as
-// disabling verification when the top-level ssl is set (even if empty): its verification_mode is "none" and config.ssl.verification_mode is not set or "none"
+// disabling verification when:
+//   - the top-level ssl is set (even if empty): its verification_mode is "none" and config.ssl.verification_mode is not set or "none"
 //   - the top-level ssl is not set: config.ssl.verification_mode is "none"
 func outputDisablesVerification(output *ucfg.Config) bool {
 	opts := settings.Options
