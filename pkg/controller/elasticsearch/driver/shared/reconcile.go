@@ -83,6 +83,11 @@ func ReconcileSharedResources(
 		return nil, results.WithError(err)
 	}
 
+	// Reconcile master discovery service. Its DNS name is one of the seed hosts.
+	if _, err := common.ReconcileService(ctx, client, services.NewMasterDiscoveryService(es, meta), &es); err != nil {
+		return nil, results.WithError(err)
+	}
+
 	// Reconcile external service.
 	externalService, err := common.ReconcileService(ctx, client, services.NewExternalService(es, meta), &es)
 	if err != nil {
