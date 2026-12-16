@@ -1,0 +1,19 @@
+---
+# Logstash with 3 replicas and a PodDisruptionBudget that keeps at least one Pod available.
+version: 9.6.0-SNAPSHOT
+
+count: 3
+
+extraObjects:
+  - |
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: {{ include "logstash.fullname" . }}
+      namespace: {{ .Release.Namespace }}
+    spec:
+      minAvailable: 1
+      selector:
+        matchLabels:
+          common.k8s.elastic.co/type: logstash
+          logstash.k8s.elastic.co/name: {{ include "logstash.fullname" . }}
