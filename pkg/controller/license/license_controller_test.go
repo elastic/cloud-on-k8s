@@ -21,7 +21,6 @@ import (
 
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	commonlicense "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/license"
-	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/client"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/chrono"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
@@ -48,12 +47,28 @@ func Test_nextReconcileRelativeTo(t *testing.T) {
 			want: minimumRetryInterval,
 		},
 		{
-			name: "remaining time too short: requeue after default 10s interval",
+			name: "remaining time too short: requeue after minimum retry interval",
 			args: args{
 				expiry: chrono.MustParseTime("2019-02-02"),
 				safety: 30 * 24 * time.Hour,
 			},
-			want: reconciler.DefaultRequeue,
+			want: minimumRetryInterval,
+		},
+		{
+			name: "ECK managed trial without expiry (unix epoch): requeue after minimum retry interval",
+			args: args{
+				expiry: time.Unix(0, 0),
+				safety: 30 * 24 * time.Hour,
+			},
+			want: minimumRetryInterval,
+		},
+		{
+			name: "expiry exactly at now + safety/2: requeue after minimum retry interval",
+			args: args{
+				expiry: now.Add(24 * time.Hour),
+				safety: 48 * time.Hour,
+			},
+			want: minimumRetryInterval,
 		},
 		{
 			name: "default: requeue after expiry - safety/2",

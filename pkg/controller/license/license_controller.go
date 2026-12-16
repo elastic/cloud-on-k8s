@@ -106,7 +106,9 @@ func nextReconcileRelativeTo(now, expiry time.Time, safety time.Duration) time.D
 	// requeue at expiry minus safetyMargin/2 to ensure we actually reissue a license on the next attempt
 	requeueAfter := expiry.Add(-1 * (safety / 2)).Sub(now)
 	if requeueAfter <= 0 {
-		return reconciler.DefaultRequeue
+		// already inside the safety margin (or no meaningful expiry, e.g. ECK managed trials): there is nothing to
+		// schedule precisely, so poll at the minimum retry interval rather than hot-looping every few seconds
+		return minimumRetryInterval
 	}
 	return requeueAfter
 }
