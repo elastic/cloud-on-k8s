@@ -65,6 +65,10 @@ const (
 	// Set this annotation to "true" only when all your secure settings are reloadable (S3/Azure/GCS
 	// credentials, remote-cluster API keys, etc.).
 	FileBasedSecureSettingsAnnotation = "eck.k8s.elastic.co/file-based-secure-settings"
+	// SeedHostsPodIPsAnnotation makes the operator keep the IPs of the master-eligible Pods in the seed hosts file
+	// when it is set to "true". By default the seed hosts file only contains the DNS name of the master discovery
+	// headless service. Use it when the Elasticsearch Pods cannot resolve the names of Kubernetes services.
+	SeedHostsPodIPsAnnotation = "eck.k8s.elastic.co/seed-hosts-pod-ips"
 
 	// Kind is inferred from the struct name using reflection in scheme.AddKnownTypes()
 	// we duplicate it as a constant here for practical purposes.
