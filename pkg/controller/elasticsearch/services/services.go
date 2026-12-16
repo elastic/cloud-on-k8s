@@ -64,6 +64,44 @@ func NewTransportService(es esv1.Elasticsearch, meta metadata.Metadata) *corev1.
 	return defaults.SetServiceDefaults(&svc, meta, selector, ports)
 }
 
+// MasterDiscoveryServiceName returns the name for the master discovery service associated to this cluster.
+func MasterDiscoveryServiceName(esName string) string {
+	return esv1.MasterDiscoveryService(esName)
+}
+
+// NewMasterDiscoveryService returns the headless service that selects the master-eligible nodes of the given cluster.
+// Elasticsearch nodes use its DNS name as a seed host to discover the master-eligible nodes, which means discovery
+// does not rely on the operator to propagate new Pod IPs.
+// It does not inherit the spec defined within the Elasticsearch custom resource: it must stay headless and must
+// select master-eligible nodes only.
+func NewMasterDiscoveryService(es esv1.Elasticsearch, meta metadata.Metadata) *corev1.Service {
+	selector := label.NewLabels(k8s.ExtractNamespacedName(&es))
+	label.NodeTypesMasterLabelName.Set(true, selector)
+
+	return &corev1.Service{
+		Name:        MasterDiscoveryServiceName(es.Name),
+		Namespace:   es.Namespace,
+		Labels:      meta.Labels,
+		Annotations: meta.Annotations,
+		Spec: corev1.ServiceSpec{
+			Type: corev1.ServiceTypeClusterIP,
+			// headless, so that a DNS lookup returns the IPs of all the master-eligible nodes
+			ClusterIP: corev1.ClusterIPNone,
+			Ports: []corev1.ServicePort{
+				{
+					Name:     "tls-transport", // prefix with protocol for Istio compatibility
+					Protocol: corev1.ProtocolTCP,
+					Port:     network.TransportPort,
+				},
+			},
+			Selector: selector,
+			// Nodes need to discover the master-eligible nodes before any Pod is considered ready,
+			// otherwise the cluster would never form.
+			PublishNotReadyAddresses: true,
+		},
+	}
+}
+
 // ExternalServiceName returns the name for the external service
 // associated to this cluster
 func ExternalServiceName(esName string) string {

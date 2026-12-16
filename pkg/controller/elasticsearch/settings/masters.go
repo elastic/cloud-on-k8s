@@ -39,6 +39,16 @@ func Quorum(nMasters int) int {
 	return (nMasters / 2) + 1
 }
 
+// masterDiscoveryServiceHost returns the hostname and the port that resolve to the transport endpoints of the
+// master-eligible nodes of the given cluster, through the master discovery headless service.
+// It is not built in the services package, which cannot be imported from here without an import cycle.
+func masterDiscoveryServiceHost(es esv1.Elasticsearch) string {
+	return net.JoinHostPort(
+		esv1.MasterDiscoveryService(es.Name)+"."+es.Namespace+".svc",
+		strconv.Itoa(network.TransportPort),
+	)
+}
+
 // UpdateSeedHostsConfigMap updates the config map that contains the seed hosts. It returns true if a reconcile
 // iteration should be triggered later because some pods don't have an IP yet.
 func UpdateSeedHostsConfigMap(
@@ -61,22 +71,24 @@ func UpdateSeedHostsConfigMap(
 	}
 
 	// Create an array with the pod IP of the current master nodes
-	var seedHosts []string
+	var masterIPs []string
 	for _, master := range masters {
 		if len(master.Status.PodIP) > 0 { // do not add pod with no IPs
-			seedHosts = append(
-				seedHosts,
+			masterIPs = append(
+				masterIPs,
 				net.JoinHostPort(master.Status.PodIP, strconv.Itoa(network.TransportPort)),
 			)
 		}
 	}
+	// avoid unnecessary config map updates due to changing order of seed hosts
+	sort.Strings(masterIPs)
 
-	var hosts string
-	if seedHosts != nil {
-		// avoid unnecessary config map updates due to changing order of seed hosts
-		sort.Strings(seedHosts)
-		hosts = strings.Join(seedHosts, "\n")
-	}
+	// The first seed host is the DNS name of the master discovery headless service. Kubernetes keeps its records
+	// up to date, so master nodes can be discovered even if the operator did not propagate their new IPs yet.
+	// The pod IPs are kept as well, for Pods which cannot resolve the names of Kubernetes services, for example
+	// because of the hostNetwork, dnsPolicy or dnsConfig settings of their Pod template.
+	seedHosts := append([]string{masterDiscoveryServiceHost(es)}, masterIPs...)
+	hosts := strings.Join(seedHosts, "\n")
 
 	cmMeta := meta.CloneWithLabel(commonv1.RestrictWatchedResourcesLabelName, commonv1.RestrictWatchedResourcesLabelValue)
 
