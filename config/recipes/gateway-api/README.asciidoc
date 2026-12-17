@@ -1,0 +1,21 @@
+ifdef::env-github[]
+:tip-caption: :bulb:
+:note-caption: :information_source:
+:important-caption: :heavy_exclamation_mark:
+:caution-caption: :fire:
+:warning-caption: :warning:
+endif::[]
+
+= Kubernetes Gateway API Examples
+
+This directory contains recipes that use the link:https://gateway-api.sigs.k8s.io/[Kubernetes Gateway API] to expose Elastic Stack applications deployed by ECK. Each recipe has its own subdirectory and README:
+
+link:tls-route/README.asciidoc[`tls-route/`]:: TLS passthrough with a `TLSRoute`. The Gateway does not terminate TLS. The Gateway selects the backend from the hostname in the TLS handshake (SNI) and sends the encrypted stream to Kibana. The Kibana Pod terminates TLS, and clients see the Kibana certificate.
+
+link:http-route/README.asciidoc[`http-route/`]:: TLS termination at the Gateway with an `HTTPRoute`. The Gateway terminates TLS with its own certificate and can route on HTTP attributes such as paths and headers. A `BackendTLSPolicy` makes the Gateway use TLS for its connection to Kibana.
+
+The manifests and the commands in these recipes use link:https://doc.traefik.io/traefik/[Traefik] as the Gateway API implementation. They were tested with ECK 3.5.0 and Traefik 3.8.0. Traefik was installed with its Helm chart, with the Kubernetes Gateway provider enabled (`providers.kubernetesGateway.enabled=true`). The two recipes use the same resource names, so do not deploy them in the same namespace at the same time.
+
+IMPORTANT: These recipes are for illustration purposes only and should not be considered production-ready.
+
+CAUTION: These recipes use the `node.store.allow_mmap: false` configuration value to avoid configuring memory mapping settings on the underlying host. This could have a significant performance impact on your Elasticsearch clusters and should not be used in production without careful consideration. See https://www.elastic.co/guide/en/cloud-on-k8s/current/k8s-virtual-memory.html for more information.

@@ -1,0 +1,16 @@
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: hulk                      # The name of the Gateway, referenced by the TLSRoute
+spec:
+  gatewayClassName: traefik       # The GatewayClass of your Gateway API implementation (kubectl get gatewayclass)
+  listeners:
+  - name: tls-passthrough         # The name of the listener, referenced by the TLSRoute
+    port: 8443                    # The listener port, for Traefik it must be the port of an entry point
+    protocol: TLS
+    tls:
+      mode: Passthrough           # Do not terminate TLS at the Gateway, forward the encrypted stream to the backend
+    allowedRoutes:
+      namespaces:
+        from: All                 # Accept routes from all namespaces. Other values: Same (only the namespace of the Gateway), Selector (namespaces matching a label selector)

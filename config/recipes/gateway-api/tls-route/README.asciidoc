@@ -1,0 +1,114 @@
+ifdef::env-github[]
+:tip-caption: :bulb:
+:note-caption: :information_source:
+:important-caption: :heavy_exclamation_mark:
+:caution-caption: :fire:
+:warning-caption: :warning:
+endif::[]
+
+= Use the Kubernetes Gateway API to expose Kibana with TLS passthrough
+
+This recipe shows how to expose Kibana with a `TLSRoute` of the link:https://gateway-api.sigs.k8s.io/[Kubernetes Gateway API].
+
+The Gateway does not terminate TLS. The Gateway reads the hostname in the TLS handshake (SNI) and sends the encrypted stream to Kibana. The Kibana Pod terminates TLS with the certificate that ECK manages. Thus the traffic stays encrypted from the client to Kibana.
+
+IMPORTANT: This recipe is for illustration purposes only and should not be considered production-ready.
+
+CAUTION: This recipe uses the `node.store.allow_mmap: false` configuration value to avoid configuring memory mapping settings on the underlying host. This could have a significant performance impact on your Elasticsearch clusters and should not be used in production without careful consideration. See https://www.elastic.co/guide/en/cloud-on-k8s/current/k8s-virtual-memory.html for more information.
+
+NOTE: The manifests and the commands in this recipe use link:https://doc.traefik.io/traefik/[Traefik] as the Gateway API implementation. They were tested with ECK 3.5.0 and Traefik 3.8.0. Traefik was installed with its Helm chart, with the Kubernetes Gateway provider enabled (`providers.kubernetesGateway.enabled=true`). The listener port of the Gateway is the port of a Traefik entry point (`8443` for the default `websecure` entry point). If you use a different implementation, change the `gatewayClassName`, the listener port, and the commands in the Testing section.
+
+NOTE: This recipe and the link:../http-route/README.asciidoc[`http-route`] recipe use the same resource names. Do not deploy the two recipes in the same namespace at the same time.
+
+== Prerequisites
+
+- The Gateway API CRDs, in a version that serves `TLSRoute` as `gateway.networking.k8s.io/v1`. See: https://gateway-api.sigs.k8s.io/guides/#installing-gateway-api
+- A Gateway API implementation that supports `TLSRoute` and listeners in `Passthrough` mode. See: https://gateway-api.sigs.k8s.io/implementations/
+- A Gateway that has a listener with the `TLS` protocol in `Passthrough` mode. If you do not have this Gateway, create it with this manifest:
++
+[source,yaml]
+----
+include::00-prereq-gateway.yaml[]
+----
++
+[NOTE]
+====
+* Change the `gatewayClassName` and the listener port to match your Gateway API implementation.
+* If you use a different Gateway, change the `parentRefs` of the `TLSRoute` to point to that Gateway.
+* The listener in this manifest accepts routes from all namespaces. If you change `allowedRoutes`, make sure that the listener accepts routes from the namespace of the `TLSRoute`.
+====
+
+== Recipe
+
+Deploy Elasticsearch and Kibana. Clients use the hostname `kb.example.com` to connect to Kibana. The manifest adds this hostname to the self-signed certificate that ECK generates for Kibana.
+
+[source,yaml]
+----
+include::01-elastic-stack.yaml[]
+----
+
+Create the TLS route. The backend is the Kibana HTTP service that ECK creates.
+
+[source,yaml]
+----
+include::02-tls-route.yaml[]
+----
+
+NOTE: A `BackendTLSPolicy` is not necessary. A `BackendTLSPolicy` tells a Gateway that terminates TLS how to connect to a backend. In `Passthrough` mode, the client negotiates TLS directly with Kibana.
+
+== Testing
+
+. Make sure that the Gateway accepted the route.
++
+[source,sh]
+----
+kubectl get tlsroute hulk-kibana -o=jsonpath='{.status.parents[*].conditions}'
+----
+
+. Set the address and the port of the Gateway listener. The values depend on your Gateway API implementation and your environment. Use one of these two options.
++
+--
+*Option 1: A load balancer exposes the Gateway.* Use the address in the status of the Gateway. Use the port on which the load balancer exposes the listener. This port can be different from the listener port. For example, by default the Traefik service exposes the listener port `8443` on port `443`.
+
+[source,sh]
+----
+export GATEWAY_HOST=$(kubectl get gateway hulk -o=jsonpath='{.status.addresses[0].value}')
+export GATEWAY_PORT=443
+----
+
+*Option 2: The Gateway has no address, or you cannot connect to it from your machine.* An example is a local `kind` cluster. Forward a local port to the service of your Gateway API implementation. Run this command in a different terminal. This example assumes that Traefik is in the `traefik` namespace and that its service exposes the listener on port `443`.
+
+[source,sh]
+----
+kubectl port-forward -n traefik svc/traefik 8443:443
+----
+
+[source,sh]
+----
+export GATEWAY_HOST=127.0.0.1
+export GATEWAY_PORT=8443
+----
+--
+
+. Get the Elasticsearch password.
++
+[source,sh]
+----
+export ELASTICSEARCH_PASSWORD=$(kubectl get secret hulk-es-elastic-user -o=go-template='{{ .data.elastic | base64decode}}')
+----
+
+. Get the certificate authority of the Kibana certificate.
++
+[source,sh]
+----
+kubectl get secret hulk-kb-http-certs-public -o=go-template='{{ index .data "ca.crt" | base64decode}}' > ca.crt
+----
+
+. Connect to Kibana through the Gateway.
++
+[source,sh]
+----
+curl --resolve "kb.example.com:$GATEWAY_PORT:$GATEWAY_HOST" --cacert ca.crt -u "elastic:$ELASTICSEARCH_PASSWORD" "https://kb.example.com:$GATEWAY_PORT/api/status"
+----
++
+The `--resolve` option makes `curl` connect to the Gateway and send `kb.example.com` as the SNI. The `--cacert` option makes `curl` verify that the certificate comes from Kibana.

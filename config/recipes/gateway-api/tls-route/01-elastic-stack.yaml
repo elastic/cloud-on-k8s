@@ -1,0 +1,27 @@
+---
+apiVersion: elasticsearch.k8s.elastic.co/v1
+kind: Elasticsearch
+metadata:
+  name: hulk                      # The name of the Elasticsearch cluster
+spec:
+  version: 9.5.1
+  nodeSets:
+  - name: default
+    count: 3
+    config:
+      node.store.allow_mmap: false
+---
+apiVersion: kibana.k8s.elastic.co/v1
+kind: Kibana
+metadata:
+  name: hulk                      # The name of the Kibana instance, its HTTP service is named <name>-kb-http
+spec:
+  version: 9.5.1
+  count: 1
+  elasticsearchRef:
+    name: hulk                    # The name of the Elasticsearch cluster
+  http:
+    tls:
+      selfSignedCertificate:
+        subjectAltNames:
+        - dns: kb.example.com     # The hostname used by clients, must match the TLSRoute hostname
