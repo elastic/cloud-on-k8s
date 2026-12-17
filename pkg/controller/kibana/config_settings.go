@@ -6,7 +6,6 @@ package kibana
 
 import (
 	"context"
-	"net/url"
 	"path"
 	"path/filepath"
 
@@ -497,10 +496,6 @@ func injectFleetOutputCertificateAuthorities(cfg *settings.CanonicalConfig, esUR
 
 func outputHostsContain(output *ucfg.Config, esURL string) bool {
 	opts := settings.Options
-	target, err := url.Parse(esURL)
-	if err != nil {
-		return false
-	}
 	numHosts, err := output.CountField("hosts", opts...)
 	if err != nil {
 		return false
@@ -510,11 +505,7 @@ func outputHostsContain(output *ucfg.Config, esURL string) bool {
 		if err != nil {
 			continue
 		}
-		parsed, err := url.Parse(host)
-		if err != nil {
-			continue
-		}
-		if parsed.Scheme == target.Scheme && parsed.Host == target.Host {
+		if net.SameURL(host, esURL) {
 			return true
 		}
 	}

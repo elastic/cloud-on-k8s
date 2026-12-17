@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -35,26 +36,44 @@ type connectionSettings struct {
 	caCerts                   []*x509.Certificate
 }
 
-func reconcileConfig(params Params, configHash hash.Hash) *reconciler.Results {
+func reconcileConfig(params Params, userConfig *settings.CanonicalConfig, configHash hash.Hash) *reconciler.Results {
 	defer tracing.Span(&params.Context)()
 	results := reconciler.NewResult(params.Context)
 
-	cfgBytes, err := buildConfig(params)
+	cfgBytes, err := buildConfig(params, userConfig)
 	if err != nil {
 		return results.WithError(err)
+	}
+
+	annotations := params.Meta.Annotations
+	var opts []func(*reconciler.Params)
+	if params.fleetOutputs.PolicyID == "" {
+		// the outputs were not looked up: remove the ones stored by a previous reconciliation
+		opts = append(opts, reconciler.WithAnnotationsToRemove(FleetOutputsAnnotationName))
+	} else {
+		// store the looked up outputs, to skip reading the compiled policy until its revision changes
+		fleetOutputs, err := json.Marshal(params.fleetOutputs)
+		if err != nil {
+			return results.WithError(err)
+		}
+		annotations = maps.Clone(annotations)
+		if annotations == nil {
+			annotations = make(map[string]string)
+		}
+		annotations[FleetOutputsAnnotationName] = string(fleetOutputs)
 	}
 
 	expected := corev1.Secret{
 		Namespace:   params.Agent.Namespace,
 		Name:        ConfigSecretName(params.Agent.Name),
 		Labels:      labels.AddCredentialsLabel(maps.Clone(params.Meta.Labels)),
-		Annotations: params.Meta.Annotations,
+		Annotations: annotations,
 		Data: map[string][]byte{
 			ConfigFileName: cfgBytes,
 		},
 	}
 
-	if _, err = reconciler.ReconcileSecret(params.Context, params.Client, expected, &params.Agent); err != nil {
+	if _, err = reconciler.ReconcileSecret(params.Context, params.Client, expected, &params.Agent, opts...); err != nil {
 		return results.WithError(err)
 	}
 
@@ -63,14 +82,8 @@ func reconcileConfig(params Params, configHash hash.Hash) *reconciler.Results {
 	return results
 }
 
-func buildConfig(params Params) ([]byte, error) {
+func buildConfig(params Params, userConfig *settings.CanonicalConfig) ([]byte, error) {
 	cfg, err := buildOutputConfig(params)
-	if err != nil {
-		return nil, err
-	}
-
-	// get user config from `config` or `configRef`
-	userConfig, err := getUserConfig(params)
 	if err != nil {
 		return nil, err
 	}
@@ -80,10 +93,14 @@ func buildConfig(params Params) ([]byte, error) {
 	// the default one. We want to avoid config file replacement by agents which will not work
 	// with config files mounted read-only from a secret.
 	if params.Agent.Spec.FleetModeEnabled() {
+		override, err := fleetOutputOverrideConfig(params.fleetOutputCA, params.fleetOutputCAKeys)
+		if err != nil {
+			return nil, err
+		}
 		if err := cfg.MergeWith(settings.MustCanonicalConfig(map[string]any{
 			"fleet": map[string]any{
 				"enabled": true,
-			}})); err != nil {
+			}}), override); err != nil {
 			return nil, err
 		}
 	}

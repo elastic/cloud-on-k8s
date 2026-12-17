@@ -669,9 +669,10 @@ func Test_amendBuilderForFleetMode(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			builder := generateBuilder()
-			hash := sha256.New224()
 
-			gotBuilder, gotErr := amendBuilderForFleetMode(tt.params, tt.fleetCerts, EnrollmentAPIKey{}, builder, hash, "", "", tt.clientAuthRequired)
+			esAssociation, err := getRelatedEsAssoc(tt.params)
+			require.NoError(t, err)
+			gotBuilder, gotErr := amendBuilderForFleetMode(tt.params, fleetPodParams{certs: tt.fleetCerts, esAssociation: esAssociation, clientAuthRequired: tt.clientAuthRequired}, builder)
 
 			require.Nil(t, gotErr)
 			require.NotNil(t, gotBuilder)
@@ -1491,6 +1492,7 @@ fi
 		assoc                  commonv1.Association
 		esCASecretName         string
 		esClientCertSecretName string
+		certHotReload          bool
 		wantPodSpec            corev1.PodSpec
 		wantErr                bool
 	}{
@@ -1508,6 +1510,77 @@ fi
 				},
 				Spec: agentv1alpha1.AgentSpec{
 					Version:            "7.16.2",
+					FleetServerEnabled: false,
+					DaemonSet: &agentv1alpha1.DaemonSetSpec{
+						PodTemplate: corev1.PodTemplateSpec{
+							Spec: corev1.PodSpec{
+								Containers: []corev1.Container{
+									{
+										Name: "agent",
+										SecurityContext: &corev1.SecurityContext{
+											RunAsUser: new(int64(0)),
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			assoc:   assocToSameNs,
+			wantErr: false,
+			wantPodSpec: generatePodSpec(func(ps corev1.PodSpec) corev1.PodSpec {
+				ps.Volumes = expectedCAVolume
+				ps.Containers[0].VolumeMounts = expectedCAVolumeMountFunc(agentNs)
+				ps.Containers[0].Command = expectedCmdFunc(agentNs)
+				return ps
+			}),
+		},
+		{
+			name: "fleet server disabled, root agent with certificate hot-reload has volumes and volumeMount but no ca-init command",
+			agent: agentv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "agent",
+					Namespace: agentNs,
+				},
+				Spec: agentv1alpha1.AgentSpec{
+					Version:            "9.5.8",
+					FleetServerEnabled: false,
+					DaemonSet: &agentv1alpha1.DaemonSetSpec{
+						PodTemplate: corev1.PodTemplateSpec{
+							Spec: corev1.PodSpec{
+								Containers: []corev1.Container{
+									{
+										Name: "agent",
+										SecurityContext: &corev1.SecurityContext{
+											RunAsUser: new(int64(0)),
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			assoc:         assocToSameNs,
+			certHotReload: true,
+			wantErr:       false,
+			wantPodSpec: generatePodSpec(func(ps corev1.PodSpec) corev1.PodSpec {
+				ps.Volumes = expectedCAVolume
+				ps.Containers[0].VolumeMounts = expectedCAVolumeMountFunc(agentNs)
+				ps.Containers[0].Command = nil
+				return ps
+			}),
+		},
+		{
+			name: "fleet server disabled, root agent without certificate hot-reload has the ca-init command",
+			agent: agentv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "agent",
+					Namespace: agentNs,
+				},
+				Spec: agentv1alpha1.AgentSpec{
+					Version:            "9.5.8",
 					FleetServerEnabled: false,
 					DaemonSet: &agentv1alpha1.DaemonSetSpec{
 						PodTemplate: corev1.PodTemplateSpec{
@@ -1687,7 +1760,7 @@ fi
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			builder := generateBuilder()
-			gotBuilder, gotErr := applyRelatedEsAssoc(tt.agent, tt.assoc, tt.esCASecretName, tt.esClientCertSecretName, builder)
+			gotBuilder, gotErr := applyRelatedEsAssoc(tt.agent, tt.assoc, tt.esCASecretName, tt.esClientCertSecretName, tt.certHotReload, builder)
 			require.Equal(t, tt.wantErr, gotErr != nil)
 			if !tt.wantErr {
 				require.Nil(t, gotErr)
