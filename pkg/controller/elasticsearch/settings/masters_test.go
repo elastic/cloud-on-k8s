@@ -40,18 +40,16 @@ func newPodWithIP(name, ip string, master bool) corev1.Pod {
 }
 
 func TestUpdateSeedHostsConfigMap(t *testing.T) {
-	// by default, the seed hosts only contain the DNS name of the master discovery service
 	es := esv1.Elasticsearch{
 		Name:      "es1",
 		Namespace: "ns1",
 	}
-	// the user explicitly asks to keep the IPs of the master nodes
-	esWithPodIPs := esv1.Elasticsearch{
-		Name:        "es1",
-		Namespace:   "ns1",
-		Annotations: map[string]string{esv1.SeedHostsPodIPsAnnotation: "true"},
+	withMode := func(mode string) esv1.Elasticsearch {
+		es := *es.DeepCopy()
+		es.Annotations = map[string]string{esv1.SeedHostsModeAnnotation: mode}
+		return es
 	}
-	// one of the nodeSets cannot resolve the DNS name of the master discovery service
+	// one of the nodeSets may not resolve the DNS name of the master discovery service
 	esWithHostNetwork := esv1.Elasticsearch{
 		Name:      "es1",
 		Namespace: "ns1",
@@ -66,6 +64,12 @@ func TestUpdateSeedHostsConfigMap(t *testing.T) {
 	hostNetworkPod.Spec.HostNetwork = true
 
 	const svcHost = "es1-es-master-discovery.ns1.svc:9300"
+	masterPods := []corev1.Pod{
+		newPodWithIP("master1", "10.0.9.2", true),
+		newPodWithIP("master2", "10.0.6.5", true),
+		newPodWithIP("master3", "10.0.3.3", true),
+		newPodWithIP("node1", "10.0.2.8", false),
+	}
 
 	type args struct {
 		c    k8s.Client
@@ -89,10 +93,10 @@ func TestUpdateSeedHostsConfigMap(t *testing.T) {
 					newPodWithIP("node2", "10.0.2.8", false),
 				},
 				c:  k8s.NewFakeClient(),
-				es: esWithPodIPs,
+				es: withMode("ips"),
 			},
 			wantErr:         false,
-			expectedContent: svcHost,
+			expectedContent: "",
 		},
 		{
 			name: "Do not fail if there's no master at all",
@@ -102,10 +106,10 @@ func TestUpdateSeedHostsConfigMap(t *testing.T) {
 					newPodWithIP("node2", "10.0.2.8", false),
 				},
 				c:  k8s.NewFakeClient(),
-				es: esWithPodIPs,
+				es: withMode("ips"),
 			},
 			wantErr:         false,
-			expectedContent: svcHost,
+			expectedContent: "",
 		},
 		{
 			name: "One of the master doesn't have an IP",
@@ -118,10 +122,10 @@ func TestUpdateSeedHostsConfigMap(t *testing.T) {
 					newPodWithIP("node2", "10.0.2.8", false),
 				},
 				c:  k8s.NewFakeClient(),
-				es: esWithPodIPs,
+				es: withMode("ips"),
 			},
 			wantErr:         false,
-			expectedContent: svcHost + "\n10.0.3.3:9300\n10.0.9.2:9300",
+			expectedContent: "10.0.3.3:9300\n10.0.9.2:9300",
 		},
 		{
 			name: "All masters have IPs, some nodes don't",
@@ -134,10 +138,10 @@ func TestUpdateSeedHostsConfigMap(t *testing.T) {
 					newPodWithIP("node2", "10.0.2.8", false),
 				},
 				c:  k8s.NewFakeClient(),
-				es: esWithPodIPs,
+				es: withMode("ips"),
 			},
 			wantErr:         false,
-			expectedContent: svcHost + "\n10.0.3.3:9300\n10.0.6.5:9300\n10.0.9.2:9300",
+			expectedContent: "10.0.3.3:9300\n10.0.6.5:9300\n10.0.9.2:9300",
 		},
 		{
 			name: "Ordering of pods should not matter",
@@ -148,10 +152,10 @@ func TestUpdateSeedHostsConfigMap(t *testing.T) {
 					newPodWithIP("master1", "10.0.9.2", true),
 				},
 				c:  k8s.NewFakeClient(),
-				es: esWithPodIPs,
+				es: withMode("ips"),
 			},
 			wantErr:         false,
-			expectedContent: svcHost + "\n10.0.3.3:9300\n10.0.6.5:9300\n10.0.9.2:9300",
+			expectedContent: "10.0.3.3:9300\n10.0.6.5:9300\n10.0.9.2:9300",
 		},
 		{
 			name: "Can handle IPv6 addresses",
@@ -162,62 +166,93 @@ func TestUpdateSeedHostsConfigMap(t *testing.T) {
 					newPodWithIP("master1", "fd00:10:244:0:2::2", true),
 				},
 				c:  k8s.NewFakeClient(),
-				es: esWithPodIPs,
+				es: withMode("ips"),
 			},
 			wantErr:         false,
-			expectedContent: svcHost + "\n[fd00:10:244:0:2::2]:9300\n[fd00:10:244:0:2::3]:9300\n[fd00:10:244:0:2::5]:9300",
+			expectedContent: "[fd00:10:244:0:2::2]:9300\n[fd00:10:244:0:2::3]:9300\n[fd00:10:244:0:2::5]:9300",
 		},
 		{
-			name: "Only the DNS name of the master discovery service by default",
+			name: "ips mode: only the IPs of the master nodes",
 			args: args{
-				pods: []corev1.Pod{
-					newPodWithIP("master1", "10.0.9.2", true),
-					newPodWithIP("master2", "10.0.6.5", true),
-					newPodWithIP("master3", "10.0.3.3", true),
-					newPodWithIP("node1", "10.0.2.8", false),
-				},
-				c:  k8s.NewFakeClient(),
-				es: es,
+				pods: masterPods,
+				c:    k8s.NewFakeClient(),
+				es:   withMode("ips"),
+			},
+			wantErr:         false,
+			expectedContent: "10.0.3.3:9300\n10.0.6.5:9300\n10.0.9.2:9300",
+		},
+		{
+			name: "no mode: defaults to the DNS name of the master discovery service",
+			args: args{
+				pods: masterPods,
+				c:    k8s.NewFakeClient(),
+				es:   es,
 			},
 			wantErr:         false,
 			expectedContent: svcHost,
 		},
 		{
-			name: "Only the DNS name of the master discovery service if there is no Pod yet",
+			name: "unknown mode: defaults to the DNS name of the master discovery service",
 			args: args{
-				c:  k8s.NewFakeClient(),
-				es: es,
+				pods: masterPods,
+				c:    k8s.NewFakeClient(),
+				es:   withMode("unknown"),
 			},
 			wantErr:         false,
 			expectedContent: svcHost,
 		},
 		{
-			name: "Keep the IPs if a nodeSet may not resolve the DNS name, even if it has no master",
+			name: "no mode: the IPs of the master nodes if a nodeSet may not resolve the DNS name, even if it has no master",
 			args: args{
-				pods: []corev1.Pod{
-					newPodWithIP("master1", "10.0.9.2", true),
-					newPodWithIP("master2", "10.0.6.5", true),
-					newPodWithIP("node1", "10.0.2.8", false),
-				},
-				c:  k8s.NewFakeClient(),
-				es: esWithHostNetwork,
+				pods: masterPods,
+				c:    k8s.NewFakeClient(),
+				es:   esWithHostNetwork,
 			},
 			wantErr:         false,
-			expectedContent: svcHost + "\n10.0.6.5:9300\n10.0.9.2:9300",
+			expectedContent: "10.0.3.3:9300\n10.0.6.5:9300\n10.0.9.2:9300",
 		},
 		{
-			name: "Keep the IPs if an existing Pod may not resolve the DNS name, even if the spec was updated",
+			name: "no mode: the IPs of the master nodes if an existing Pod may not resolve the DNS name",
 			args: args{
-				pods: []corev1.Pod{
-					newPodWithIP("master1", "10.0.9.2", true),
-					newPodWithIP("master2", "10.0.6.5", true),
-					hostNetworkPod,
-				},
-				c:  k8s.NewFakeClient(),
-				es: es,
+				pods: append([]corev1.Pod{hostNetworkPod}, masterPods...),
+				c:    k8s.NewFakeClient(),
+				es:   es,
 			},
 			wantErr:         false,
-			expectedContent: svcHost + "\n10.0.6.5:9300\n10.0.9.2:9300",
+			expectedContent: "10.0.3.3:9300\n10.0.6.5:9300\n10.0.9.2:9300",
+		},
+		{
+			name: "dns mode: the DNS name even if a nodeSet or a Pod may not resolve it",
+			args: args{
+				pods: append([]corev1.Pod{hostNetworkPod}, masterPods...),
+				c:    k8s.NewFakeClient(),
+				es: func() esv1.Elasticsearch {
+					es := *esWithHostNetwork.DeepCopy()
+					es.Annotations = map[string]string{esv1.SeedHostsModeAnnotation: "dns"}
+					return es
+				}(),
+			},
+			wantErr:         false,
+			expectedContent: svcHost,
+		},
+		{
+			name: "dns mode: only the DNS name of the master discovery service",
+			args: args{
+				pods: masterPods,
+				c:    k8s.NewFakeClient(),
+				es:   withMode("dns"),
+			},
+			wantErr:         false,
+			expectedContent: svcHost,
+		},
+		{
+			name: "dns mode: the DNS name of the master discovery service even if there is no Pod yet",
+			args: args{
+				c:  k8s.NewFakeClient(),
+				es: withMode("dns"),
+			},
+			wantErr:         false,
+			expectedContent: svcHost,
 		},
 	}
 	for _, tt := range tests {
@@ -271,16 +306,22 @@ func TestUpdateSeedHostsConfigMap_PodsAnnotation(t *testing.T) {
 		wantAnnotated   bool
 	}{
 		{
-			name:            "Pods are not annotated if the seed hosts only contain the DNS name",
+			name:            "Pods are not annotated in the default mode",
 			es:              newES(nil),
 			expectedContent: "es1-es-master-discovery.ns1.svc:9300",
 			wantAnnotated:   false,
 		},
 		{
-			name:            "Pods are annotated if the seed hosts contain the IPs of the master nodes",
-			es:              newES(map[string]string{esv1.SeedHostsPodIPsAnnotation: "true"}),
-			expectedContent: "es1-es-master-discovery.ns1.svc:9300\n10.0.9.2:9300",
+			name:            "Pods are annotated in the ips mode, to propagate the new IPs quickly",
+			es:              newES(map[string]string{esv1.SeedHostsModeAnnotation: "ips"}),
+			expectedContent: "10.0.9.2:9300",
 			wantAnnotated:   true,
+		},
+		{
+			name:            "Pods are not annotated in the dns mode",
+			es:              newES(map[string]string{esv1.SeedHostsModeAnnotation: "dns"}),
+			expectedContent: "es1-es-master-discovery.ns1.svc:9300",
+			wantAnnotated:   false,
 		},
 	}
 	for _, tt := range tests {
@@ -303,126 +344,55 @@ func TestUpdateSeedHostsConfigMap_PodsAnnotation(t *testing.T) {
 	}
 }
 
-func Test_usesClusterDNS(t *testing.T) {
-	tests := []struct {
-		name string
-		spec corev1.PodSpec
-		want bool
-	}{
-		{
-			name: "default Pod spec",
-			spec: corev1.PodSpec{},
-			want: true,
-		},
-		{
-			name: "ClusterFirst",
-			spec: corev1.PodSpec{DNSPolicy: corev1.DNSClusterFirst},
-			want: true,
-		},
-		{
-			name: "host network without DNS policy falls back to the DNS configuration of the node",
-			spec: corev1.PodSpec{HostNetwork: true},
-			want: false,
-		},
-		{
-			name: "host network with ClusterFirst falls back to the DNS configuration of the node",
-			spec: corev1.PodSpec{HostNetwork: true, DNSPolicy: corev1.DNSClusterFirst},
-			want: false,
-		},
-		{
-			name: "host network with ClusterFirstWithHostNet",
-			spec: corev1.PodSpec{HostNetwork: true, DNSPolicy: corev1.DNSClusterFirstWithHostNet},
-			want: true,
-		},
-		{
-			name: "ClusterFirstWithHostNet without host network",
-			spec: corev1.PodSpec{DNSPolicy: corev1.DNSClusterFirstWithHostNet},
-			want: true,
-		},
-		{
-			name: "Default uses the DNS configuration of the node",
-			spec: corev1.PodSpec{DNSPolicy: corev1.DNSDefault},
-			want: false,
-		},
-		{
-			name: "None is assumed not to use the cluster DNS, whatever the DNS config",
-			spec: corev1.PodSpec{
-				DNSPolicy: corev1.DNSNone,
-				DNSConfig: &corev1.PodDNSConfig{Nameservers: []string{"10.96.0.10"}},
-			},
-			want: false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, usesClusterDNS(tt.spec))
-		})
-	}
-}
-
-func Test_seedHostsRequirePodIPs(t *testing.T) {
-	nodeSetWithSpec := func(name string, spec corev1.PodSpec) esv1.NodeSet {
-		return esv1.NodeSet{Name: name, PodTemplate: corev1.PodTemplateSpec{Spec: spec}}
-	}
-	podWithSpec := func(spec corev1.PodSpec) corev1.Pod {
-		return corev1.Pod{Spec: spec}
-	}
+func Test_resolveSeedHostMode(t *testing.T) {
+	hostNetworkPod := corev1.Pod{Spec: corev1.PodSpec{HostNetwork: true}}
+	clusterDNSPod := corev1.Pod{Spec: corev1.PodSpec{DNSPolicy: corev1.DNSClusterFirst}}
+	hostNetworkNodeSet := esv1.NodeSet{Name: "data", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{HostNetwork: true}}}
 	tests := []struct {
 		name        string
 		annotations map[string]string
 		nodeSets    []esv1.NodeSet
 		pods        []corev1.Pod
-		want        bool
+		want        esv1.SeedHostMode
 	}{
 		{
-			name: "no nodeSet, no Pod",
-			want: false,
+			name: "no annotation, no Pod: default mode",
+			want: esv1.SeedHostModeDNS,
 		},
 		{
-			name: "all nodeSets and Pods use the cluster DNS",
-			nodeSets: []esv1.NodeSet{
-				nodeSetWithSpec("masters", corev1.PodSpec{}),
-				nodeSetWithSpec("data", corev1.PodSpec{HostNetwork: true, DNSPolicy: corev1.DNSClusterFirstWithHostNet}),
-			},
-			pods: []corev1.Pod{podWithSpec(corev1.PodSpec{DNSPolicy: corev1.DNSClusterFirst})},
-			want: false,
+			name: "no annotation, all Pods use the cluster DNS: default mode",
+			pods: []corev1.Pod{clusterDNSPod, clusterDNSPod},
+			want: esv1.SeedHostModeDNS,
 		},
 		{
-			name:        "annotation set to true",
-			annotations: map[string]string{esv1.SeedHostsPodIPsAnnotation: "true"},
-			want:        true,
+			name: "no annotation, an existing Pod does not use the cluster DNS: ips",
+			pods: []corev1.Pod{clusterDNSPod, hostNetworkPod},
+			want: esv1.SeedHostModeIPs,
 		},
 		{
-			name:        "annotation value is not case sensitive",
-			annotations: map[string]string{esv1.SeedHostsPodIPsAnnotation: "True"},
-			want:        true,
+			name:     "no annotation, a nodeSet does not use the cluster DNS: ips",
+			nodeSets: []esv1.NodeSet{{Name: "masters"}, hostNetworkNodeSet},
+			pods:     []corev1.Pod{clusterDNSPod},
+			want:     esv1.SeedHostModeIPs,
 		},
 		{
-			name:        "annotation set to false",
-			annotations: map[string]string{esv1.SeedHostsPodIPsAnnotation: "false"},
-			want:        false,
+			name:        "unknown annotation value, an existing Pod does not use the cluster DNS: ips",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "unknown"},
+			pods:        []corev1.Pod{hostNetworkPod},
+			want:        esv1.SeedHostModeIPs,
 		},
 		{
-			name:        "annotation set to an unexpected value",
-			annotations: map[string]string{esv1.SeedHostsPodIPsAnnotation: "yes"},
-			want:        false,
+			name:        "dns annotation takes precedence over the existing Pods and the nodeSets",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "dns"},
+			nodeSets:    []esv1.NodeSet{hostNetworkNodeSet},
+			pods:        []corev1.Pod{hostNetworkPod},
+			want:        esv1.SeedHostModeDNS,
 		},
 		{
-			name: "one nodeSet does not use the cluster DNS",
-			nodeSets: []esv1.NodeSet{
-				nodeSetWithSpec("masters", corev1.PodSpec{}),
-				nodeSetWithSpec("data", corev1.PodSpec{DNSPolicy: corev1.DNSDefault}),
-			},
-			want: true,
-		},
-		{
-			name:     "one existing Pod does not use the cluster DNS",
-			nodeSets: []esv1.NodeSet{nodeSetWithSpec("masters", corev1.PodSpec{})},
-			pods: []corev1.Pod{
-				podWithSpec(corev1.PodSpec{DNSPolicy: corev1.DNSClusterFirst}),
-				podWithSpec(corev1.PodSpec{DNSPolicy: corev1.DNSNone}),
-			},
-			want: true,
+			name:        "ips annotation takes precedence over the default mode",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "ips"},
+			pods:        []corev1.Pod{clusterDNSPod},
+			want:        esv1.SeedHostModeIPs,
 		},
 	}
 	for _, tt := range tests {
@@ -433,7 +403,7 @@ func Test_seedHostsRequirePodIPs(t *testing.T) {
 				Annotations: tt.annotations,
 				Spec:        esv1.ElasticsearchSpec{NodeSets: tt.nodeSets},
 			}
-			assert.Equal(t, tt.want, seedHostsRequirePodIPs(es, tt.pods))
+			assert.Equal(t, tt.want, resolveSeedHostMode(es, tt.pods))
 		})
 	}
 }
