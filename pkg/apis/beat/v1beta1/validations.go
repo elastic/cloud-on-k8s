@@ -126,5 +126,6 @@ func checkAssociations(b *Beat) field.ErrorList {
 }
 
 func checkMonitoring(b *Beat) field.ErrorList {
-	return validations.Validate(b, b.Spec.Version, validations.MinStackVersion)
+	errs := validations.Validate(b, b.Spec.Version, validations.MinStackVersion)
+	return append(errs, validations.ValidateConfigs(b.Spec.Monitoring, validations.BeatModules)...)
 }

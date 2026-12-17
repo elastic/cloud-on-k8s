@@ -21,6 +21,8 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon"
+	stackmonvalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/watches"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
@@ -101,6 +103,10 @@ func Reconcile(
 	if err := commonassociation.WriteAssocsToConfigHash(params.Client, params.Beat.GetAssociations(), configHash); err != nil {
 		return results.WithError(err), params.Status
 	}
+
+	// Reported on return, unless the results already hold an error, such as the one of the sidecar build.
+	monitoringConfigErr := stackmon.ReconcileUserConfigs(params.Context, params, &params.Beat, stackmonvalidations.BeatModules)
+	defer func() { stackmon.ReportUserConfigError(results, monitoringConfigErr) }()
 
 	podTemplate, err := buildPodTemplate(params, defaultImage, configHash, meta)
 	if err != nil {

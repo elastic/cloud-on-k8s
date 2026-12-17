@@ -16,6 +16,8 @@ type HasMonitoring interface {
 	commonv1.HasIdentityLabels
 	GetMonitoringMetricsRefs() []commonv1.ObjectSelector
 	GetMonitoringLogsRefs() []commonv1.ObjectSelector
+	// GetMonitoring returns the Stack Monitoring settings of the resource, including the user-provided Beats configuration.
+	GetMonitoring() commonv1.Monitoring
 	MonitoringAssociation(ref commonv1.ObjectSelector) commonv1.Association
 }
 

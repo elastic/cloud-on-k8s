@@ -177,6 +177,58 @@ func Test_hasCorrectNodeRoles(t *testing.T) {
 	}
 }
 
+func Test_validMonitoring_configs(t *testing.T) {
+	tests := []struct {
+		name       string
+		monitoring commonv1.Monitoring
+		want       []string
+	}{
+		{
+			name: "no monitoring",
+		},
+		{
+			name: "valid config",
+			monitoring: commonv1.Monitoring{
+				Metrics: commonv1.MetricsMonitoring{
+					ElasticsearchRefs: []commonv1.ObjectSelector{{Name: "mon", Namespace: "ns"}},
+					Config:            &commonv1.Config{Data: map[string]any{"logging.level": "debug"}},
+				},
+			},
+		},
+		{
+			name: "config and configRef",
+			monitoring: commonv1.Monitoring{
+				Logs: commonv1.LogsMonitoring{
+					ElasticsearchRefs: []commonv1.ObjectSelector{{Name: "mon", Namespace: "ns"}},
+					Config:            &commonv1.Config{},
+					ConfigRef:         &commonv1.ConfigSource{SecretName: "s"},
+				},
+			},
+			want: []string{"spec.monitoring.logs.config", "spec.monitoring.logs.configRef"},
+		},
+		{
+			name: "output other than elasticsearch",
+			monitoring: commonv1.Monitoring{
+				Metrics: commonv1.MetricsMonitoring{
+					ElasticsearchRefs: []commonv1.ObjectSelector{{Name: "mon", Namespace: "ns"}},
+					Config:            &commonv1.Config{Data: map[string]any{"output.kafka.hosts": []any{"kafka:9092"}}},
+				},
+			},
+			want: []string{"spec.monitoring.metrics.config.output.kafka"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := esv1.Elasticsearch{Spec: esv1.ElasticsearchSpec{Version: "8.16.0", Monitoring: tt.monitoring}}
+			var got []string
+			for _, err := range validMonitoring(es) {
+				got = append(got, err.Field)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func Test_supportedVersion(t *testing.T) {
 	tests := []struct {
 		name         string

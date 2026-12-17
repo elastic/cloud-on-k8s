@@ -464,6 +464,10 @@ func (beatmon *BeatMonitoringAssociation) AssociationID() string {
 
 // -- HasMonitoring methods
 
+func (b *Beat) GetMonitoring() commonv1.Monitoring {
+	return b.Spec.Monitoring
+}
+
 func (b *Beat) GetMonitoringMetricsRefs() []commonv1.ObjectSelector {
 	return b.Spec.Monitoring.Metrics.ElasticsearchRefs
 }
