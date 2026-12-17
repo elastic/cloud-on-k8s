@@ -70,7 +70,7 @@ func (d *Driver) reconcileNodeSpecs(
 	}
 
 	// recreate any StatefulSet that needs to account for PVC expansion
-	recreations, err := recreateStatefulSets(ctx, d.K8sClient(), d.ES)
+	recreations, err := recreateStatefulSets(ctx, d.K8sClient(), d.Recorder(), &d.ES)
 	if err != nil {
 		return results.WithError(fmt.Errorf("StatefulSet recreation: %w", err))
 	}

@@ -7,6 +7,7 @@ package volume
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -17,10 +18,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
+	toolsevents "k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/events"
 	sset "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/statefulset"
 	volumevalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
@@ -38,6 +41,7 @@ func HandleVolumeExpansion(
 	ctx context.Context,
 	k8sClient k8s.Client,
 	owner client.Object,
+	ownership StatefulSetOwnership,
 	expectedSset appsv1.StatefulSet,
 	actualSset appsv1.StatefulSet,
 	validateStorageClass bool,
@@ -60,10 +64,26 @@ func HandleVolumeExpansion(
 
 	// schedule the StatefulSet for recreation if needed
 	if needsRecreate(expectedSset, actualSset) {
-		return true, annotateForRecreation(ctx, k8sClient, owner, actualSset, expectedSset.Spec.VolumeClaimTemplates)
+		// only a StatefulSet controlled by the owner is recreated: adopt it first, annotate at the next reconciliation
+		if !metav1.IsControlledBy(&actualSset, owner) {
+			return true, adoptStatefulSet(ctx, k8sClient, owner, actualSset)
+		}
+		return true, annotateForRecreation(ctx, k8sClient, owner, ownership, actualSset, expectedSset.Spec.VolumeClaimTemplates)
 	}
 
 	return false, nil
+}
+
+// adoptStatefulSet sets the owner as the controller of the StatefulSet. Other owner references are kept.
+func adoptStatefulSet(ctx context.Context, k8sClient k8s.Client, owner client.Object, actualSset appsv1.StatefulSet) error {
+	gvk, err := apiutil.GVKForObject(owner, scheme.Scheme)
+	if err != nil {
+		return err
+	}
+	ulog.FromContext(ctx).Info("Setting the controller reference of the StatefulSet before its re-creation to account for PVC resize",
+		"namespace", owner.GetNamespace(), "name", owner.GetName(), "statefulset_name", actualSset.Name)
+	k8s.OverrideControllerReference(&actualSset, *metav1.NewControllerRef(owner, gvk))
+	return k8sClient.Update(ctx, &actualSset)
 }
 
 // ResizePVCs updates the spec of all existing PVCs whose storage requests can be expanded,
@@ -112,10 +132,13 @@ func resizePVCs(
 
 // AnnotateForRecreation stores the StatefulSet spec with updated storage requirements
 // in an annotation of the owning resource, to be recreated at the next reconciliation.
+// The owner labels are set on the stored StatefulSet: the actual one is not reconciled while its recreation is
+// pending, so stale labels would fail the annotation validation at every reconciliation.
 func annotateForRecreation(
 	ctx context.Context,
 	k8sClient k8s.Client,
 	owner client.Object,
+	ownership StatefulSetOwnership,
 	actualSset appsv1.StatefulSet,
 	expectedClaims []corev1.PersistentVolumeClaim,
 ) error {
@@ -125,6 +148,7 @@ func annotateForRecreation(
 		"namespace", namespacedName.Namespace, "name", namespacedName.Name, "statefulset_name", actualSset.Name)
 
 	actualSset.Spec.VolumeClaimTemplates = expectedClaims
+	setOwnerLabels(owner, ownership, &actualSset)
 	asJSON, err := json.Marshal(actualSset)
 	if err != nil {
 		return err
@@ -163,24 +187,50 @@ func needsRecreate(expectedSset appsv1.StatefulSet, actualSset appsv1.StatefulSe
 //  3. An annotation specifies StatefulSet Foo needs to be recreated. That StatefulSet does not exist: create it.
 //  4. An annotation specifies StatefulSet Foo needs to be recreated. That StatefulSet actually exists, but with
 //     a different UID: the re-creation is over, remove the annotation.
-func RecreateStatefulSets(ctx context.Context, k8sClient k8s.Client, owner client.Object) (int, error) {
+//
+// Annotations that do not describe a StatefulSet of the owner are removed and a Warning event is emitted.
+func RecreateStatefulSets(
+	ctx context.Context,
+	k8sClient k8s.Client,
+	recorder toolsevents.EventRecorder,
+	owner client.Object,
+	ownership StatefulSetOwnership,
+) (int, error) {
 	gvk, err := apiutil.GVKForObject(owner, scheme.Scheme)
 	if err != nil {
 		return 0, err
 	}
 	ownerKind := gvk.Kind
 	log := ulog.FromContext(ctx)
-	recreateList, err := ssetsToRecreate(owner, ownerKind)
+	recreateList, err := recreationAnnotations(owner, ownerKind)
 	if err != nil {
 		return 0, err
 	}
 	recreations := len(recreateList)
 
-	for annotation, toRecreate := range recreateList {
+	for annotation, value := range recreateList {
 		namespacedName := namespacedNameFromObject(owner)
 
+		toRecreate, err := parseRecreation(owner, ownerKind, ownership, annotation, value)
+		if err != nil {
+			if err := removeInvalidRecreation(ctx, k8sClient, recorder, owner, annotation, err); err != nil {
+				return recreations, err
+			}
+			recreations--
+			continue
+		}
+
 		var existing appsv1.StatefulSet
-		err = k8sClient.Get(ctx, k8s.ExtractNamespacedName(&toRecreate), &existing)
+		err = k8sClient.Get(ctx, types.NamespacedName{Namespace: owner.GetNamespace(), Name: toRecreate.Name}, &existing)
+		if err == nil && !metav1.IsControlledBy(&existing, owner) {
+			if err := removeInvalidRecreation(ctx, k8sClient, recorder, owner, annotation,
+				fmt.Errorf("StatefulSet %q is not controlled by the resource", existing.Name)); err != nil {
+				return recreations, err
+			}
+			recreations--
+			continue
+		}
+
 		switch {
 		// error case
 		case err != nil && !apierrors.IsNotFound(err):
@@ -192,7 +242,7 @@ func RecreateStatefulSets(ctx context.Context, k8sClient k8s.Client, owner clien
 			log.Info("Deleting StatefulSet to account for resized PVCs, it will be recreated automatically",
 				"namespace", namespacedName.Namespace, "name", namespacedName.Name, "statefulset_name", existing.Name)
 			// mark the Pod as owned by the component resource while the StatefulSet is removed
-			if err := updatePodOwners(ctx, k8sClient, owner, ownerKind, existing); err != nil {
+			if err := updatePodOwners(ctx, k8sClient, owner, ownership, existing); err != nil {
 				return recreations, err
 			}
 			if err := deleteStatefulSet(ctx, k8sClient, existing); err != nil {
@@ -206,14 +256,14 @@ func RecreateStatefulSets(ctx context.Context, k8sClient k8s.Client, owner clien
 		case err != nil && apierrors.IsNotFound(err):
 			log.Info("Re-creating StatefulSet to account for resized PVCs",
 				"namespace", namespacedName.Namespace, "name", namespacedName.Name, "statefulset_name", toRecreate.Name)
-			if err := createStatefulSet(ctx, k8sClient, toRecreate); err != nil {
+			if err := createStatefulSet(ctx, k8sClient, owner, ownership, toRecreate); err != nil {
 				return recreations, err
 			}
 
 		// already recreated (existing.UID != toRecreate.UID): we're done
 		default:
 			// remove the temporary pod owner set before the StatefulSet was deleted
-			if err := removePodOwner(ctx, k8sClient, owner, ownerKind, existing); err != nil {
+			if err := removePodOwner(ctx, k8sClient, owner, ownerKind, ownership, existing); err != nil {
 				return recreations, err
 			}
 			// remove the annotation
@@ -241,36 +291,151 @@ func deleteStatefulSet(ctx context.Context, k8sClient k8s.Client, sset appsv1.St
 	return k8sClient.Delete(ctx, &sset, &opts)
 }
 
-func createStatefulSet(ctx context.Context, k8sClient k8s.Client, sset appsv1.StatefulSet) error {
-	// don't keep metadata inherited from the old StatefulSet
+func createStatefulSet(
+	ctx context.Context,
+	k8sClient k8s.Client,
+	owner client.Object,
+	ownership StatefulSetOwnership,
+	sset appsv1.StatefulSet,
+) error {
+	// namespace and owner references come from the owner, not from the annotation
 	newObjMeta := metav1.ObjectMeta{
-		Name:            sset.Name,
-		Namespace:       sset.Namespace,
-		Labels:          sset.Labels,
-		Annotations:     sset.Annotations,
-		OwnerReferences: sset.OwnerReferences,
-		Finalizers:      sset.Finalizers,
+		Name:        sset.Name,
+		Namespace:   owner.GetNamespace(),
+		Labels:      sset.Labels,
+		Annotations: sset.Annotations,
+		Finalizers:  sset.Finalizers,
 	}
 	sset.ObjectMeta = newObjMeta
+	if err := controllerutil.SetControllerReference(owner, &sset, scheme.Scheme); err != nil {
+		return err
+	}
+	setOwnerLabels(owner, ownership, &sset)
 	return k8sClient.Create(ctx, &sset)
+}
+
+// setOwnerLabels sets the owner name and StatefulSet name labels on the StatefulSet, its selector and its Pod template,
+// so that the StatefulSet only selects Pods of the owner and its Pods are attributed to it.
+func setOwnerLabels(owner client.Object, ownership StatefulSetOwnership, sset *appsv1.StatefulSet) {
+	ownerNameLabel := ownership.OwnerNameLabel
+	ssetNameLabel := ownership.StatefulSetNameLabel
+
+	if sset.Labels == nil {
+		sset.Labels = map[string]string{}
+	}
+	sset.Labels[ownerNameLabel] = owner.GetName()
+	if _, exists := sset.Labels[ssetNameLabel]; exists || ownership.StatefulSetNameInSelector {
+		sset.Labels[ssetNameLabel] = sset.Name
+	}
+
+	if sset.Spec.Template.Labels == nil {
+		sset.Spec.Template.Labels = map[string]string{}
+	}
+	sset.Spec.Template.Labels[ownerNameLabel] = owner.GetName()
+	sset.Spec.Template.Labels[ssetNameLabel] = sset.Name
+
+	// nothing to restrict: the API server rejects a StatefulSet without selector
+	if sset.Spec.Selector == nil {
+		return
+	}
+	if sset.Spec.Selector.MatchLabels == nil {
+		sset.Spec.Selector.MatchLabels = map[string]string{}
+	}
+	sset.Spec.Selector.MatchLabels[ownerNameLabel] = owner.GetName()
+	// where present, the value must match the Pod template label
+	if _, exists := sset.Spec.Selector.MatchLabels[ssetNameLabel]; exists || ownership.StatefulSetNameInSelector {
+		sset.Spec.Selector.MatchLabels[ssetNameLabel] = sset.Name
+	}
+}
+
+// removeInvalidRecreation removes an invalid recreation annotation and emits a Warning event.
+func removeInvalidRecreation(
+	ctx context.Context,
+	k8sClient k8s.Client,
+	recorder toolsevents.EventRecorder,
+	owner client.Object,
+	annotation string,
+	reason error,
+) error {
+	if err := k8s.PatchAnnotations(ctx, k8sClient, owner, nil, annotation); err != nil {
+		return err
+	}
+	msg := fmt.Sprintf("Removed invalid StatefulSet recreation annotation %s: %s", annotation, reason.Error())
+	ulog.FromContext(ctx).Info(msg, "namespace", owner.GetNamespace(), "name", owner.GetName())
+	k8s.EmitEvent(recorder, owner, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionValidation, msg)
+	return nil
+}
+
+// StatefulSetOwnership describes the StatefulSets of an owner resource.
+type StatefulSetOwnership struct {
+	// OwnerNameLabel is the label set to the owner name on the StatefulSets of the owner, their selector and their
+	// Pod template.
+	OwnerNameLabel string
+	// StatefulSetNameLabel is the label set to the StatefulSet name on the Pod template of the StatefulSets of the owner.
+	StatefulSetNameLabel string
+	// StatefulSetNameInSelector is true if the StatefulSets of the owner and their selector also have the
+	// StatefulSetNameLabel label.
+	StatefulSetNameInSelector bool
+	// IsOwnedName returns true if a StatefulSet name follows the naming scheme of the StatefulSets of the owner.
+	IsOwnedName func(ssetName string) bool
+}
+
+// parseRecreation returns the StatefulSet stored in the annotation, after checking that it is in the owner namespace,
+// that its name matches the annotation key and the naming scheme of the owner, and that its labels identify the owner.
+// Errors do not include values from the annotation, as they are used in events and logs.
+func parseRecreation(
+	owner client.Object,
+	ownerKind string,
+	ownership StatefulSetOwnership,
+	annotation string,
+	value string,
+) (appsv1.StatefulSet, error) {
+	var toRecreate appsv1.StatefulSet
+	if err := json.Unmarshal([]byte(value), &toRecreate); err != nil {
+		return appsv1.StatefulSet{}, errors.New("annotation value is not a valid StatefulSet")
+	}
+	if toRecreate.Namespace != owner.GetNamespace() {
+		return appsv1.StatefulSet{}, fmt.Errorf("StatefulSet namespace does not match the namespace %q of the resource", owner.GetNamespace())
+	}
+	expectedName, ok := strings.CutPrefix(annotation, getRecreateStatefulSetAnnotationPrefix(ownerKind))
+	if !ok || expectedName == "" {
+		return appsv1.StatefulSet{}, errors.New("annotation key has no StatefulSet name")
+	}
+	if toRecreate.Name != expectedName {
+		return appsv1.StatefulSet{}, errors.New("StatefulSet name does not match the annotation key")
+	}
+	if !ownership.IsOwnedName(expectedName) {
+		return appsv1.StatefulSet{}, errors.New("StatefulSet name does not follow the naming scheme of the resource")
+	}
+	if toRecreate.Labels[ownership.OwnerNameLabel] != owner.GetName() {
+		return appsv1.StatefulSet{}, fmt.Errorf("StatefulSet label %s does not match the name of the resource", ownership.OwnerNameLabel)
+	}
+	return toRecreate, nil
 }
 
 // updatePodOwners marks all Pods managed by the given StatefulSet as owned by the parent resource.
 // Pods are already owned by the StatefulSet resource, but when we'll (temporarily) delete that StatefulSet
 // they won't be owned anymore. At this point if the resource is deleted (before the StatefulSet
 // is re-created), we also want the Pods to be deleted automatically.
-func updatePodOwners(ctx context.Context, k8sClient k8s.Client, owner client.Object, ownerKind string, statefulSet appsv1.StatefulSet) error {
+func updatePodOwners(ctx context.Context, k8sClient k8s.Client, owner client.Object, ownership StatefulSetOwnership, statefulSet appsv1.StatefulSet) error {
 	namespacedName := namespacedNameFromObject(owner)
 
 	ulog.FromContext(ctx).V(1).Info("Setting an owner ref to the component resource on the future orphan Pods",
 		"namespace", namespacedName.Namespace, "name", namespacedName.Name, "statefulset_name", statefulSet.Name)
-	return updatePods(ctx, k8sClient, getStatefulSetLabelName(ownerKind), statefulSet, func(p *corev1.Pod) error {
+	return updatePods(ctx, k8sClient, owner, ownership, statefulSet, func(p *corev1.Pod) error {
 		return controllerutil.SetOwnerReference(owner, p, scheme.Scheme)
 	})
 }
 
 // removePodOwner removes any reference to the resource from the Pods, that was set in updatePodOwners.
-func removePodOwner(ctx context.Context, k8sClient k8s.Client, owner client.Object, ownerKind string, statefulSet appsv1.StatefulSet) error {
+func removePodOwner(
+	ctx context.Context,
+	k8sClient k8s.Client,
+	owner client.Object,
+	ownerKind string,
+	ownership StatefulSetOwnership,
+	statefulSet appsv1.StatefulSet,
+) error {
 	accessor := meta.NewAccessor()
 	name, _ := accessor.Name(owner)
 	namespace, _ := accessor.Namespace(owner)
@@ -292,21 +457,32 @@ func removePodOwner(ctx context.Context, k8sClient k8s.Client, owner client.Obje
 		}
 		return nil
 	}
-	return updatePods(ctx, k8sClient, getStatefulSetLabelName(ownerKind), statefulSet, updateFunc)
+	return updatePods(ctx, k8sClient, owner, ownership, statefulSet, updateFunc)
 }
 
 // updatePods applies updateFunc on all existing Pods from the StatefulSet, then update those Pods.
-func updatePods(ctx context.Context, k8sClient k8s.Client, label string, statefulSet appsv1.StatefulSet, updateFunc func(p *corev1.Pod) error) error {
-	pods, err := sset.GetActualPodsForStatefulSet(k8sClient, k8s.ExtractNamespacedName(&statefulSet), label)
-
-	if err != nil {
+// Only Pods labelled with the owner name are considered: the StatefulSet name alone can match Pods of another owner
+// whose StatefulSet has the same name.
+func updatePods(
+	ctx context.Context,
+	k8sClient k8s.Client,
+	owner client.Object,
+	ownership StatefulSetOwnership,
+	statefulSet appsv1.StatefulSet,
+	updateFunc func(p *corev1.Pod) error,
+) error {
+	var pods corev1.PodList
+	if err := k8sClient.List(ctx, &pods, client.InNamespace(owner.GetNamespace()), client.MatchingLabels{
+		ownership.OwnerNameLabel:       owner.GetName(),
+		ownership.StatefulSetNameLabel: statefulSet.Name,
+	}); err != nil {
 		return err
 	}
-	for i := range pods {
-		if err := updateFunc(&pods[i]); err != nil {
+	for i := range pods.Items {
+		if err := updateFunc(&pods.Items[i]); err != nil {
 			return err
 		}
-		if err := k8sClient.Update(ctx, &pods[i]); err != nil {
+		if err := k8sClient.Update(ctx, &pods.Items[i]); err != nil {
 			return err
 		}
 	}
@@ -328,9 +504,8 @@ func namespacedNameFromObject(owner client.Object) types.NamespacedName {
 	return types.NamespacedName{Name: name, Namespace: namespace}
 }
 
-// ssetsToRecreate returns the list of StatefulSet that should be recreated, based on annotations
-// in the parent component resource.
-func ssetsToRecreate(owner client.Object, ownerKind string) (map[string]appsv1.StatefulSet, error) {
+// recreationAnnotations returns the StatefulSet recreation annotations of the parent component resource.
+func recreationAnnotations(owner client.Object, ownerKind string) (map[string]string, error) {
 	accessor := meta.NewAccessor()
 	annotations, err := accessor.Annotations(owner)
 	if err != nil {
@@ -339,22 +514,13 @@ func ssetsToRecreate(owner client.Object, ownerKind string) (map[string]appsv1.S
 
 	annotationPrefix := getRecreateStatefulSetAnnotationPrefix(ownerKind)
 
-	toRecreate := map[string]appsv1.StatefulSet{}
+	recreations := map[string]string{}
 	for key, value := range annotations {
-		if !strings.HasPrefix(key, annotationPrefix) {
-			continue
+		if strings.HasPrefix(key, annotationPrefix) {
+			recreations[key] = value
 		}
-		var sset appsv1.StatefulSet
-		if err := json.Unmarshal([]byte(value), &sset); err != nil {
-			return nil, err
-		}
-		toRecreate[key] = sset
 	}
-	return toRecreate, nil
-}
-
-func getStatefulSetLabelName(ownerKind string) string {
-	return fmt.Sprintf("%s.k8s.elastic.co/statefulset-name", strings.ToLower(ownerKind))
+	return recreations, nil
 }
 
 func getRecreateStatefulSetAnnotationPrefix(ownerKind string) string {
