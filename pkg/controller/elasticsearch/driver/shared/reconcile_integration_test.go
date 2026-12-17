@@ -737,7 +737,7 @@ func mustBuildExpectedConfigMaps(t *testing.T, es *esv1.Elasticsearch, resourceV
 	preStopScript, err := nodespec.RenderPreStopHookScript(services.InternalServiceURL(*es))
 	require.NoError(t, err, "error rendering preStop script")
 
-	// The seed hosts only contain the DNS name of the master discovery service: the Pods use the cluster DNS.
+	// default seed host mode: the only seed host is the DNS name of the master discovery service
 	host := fmt.Sprintf("%s.%s.svc:9300", esv1.MasterDiscoveryService(es.Name), es.Namespace)
 
 	return map[string]corev1.ConfigMap{

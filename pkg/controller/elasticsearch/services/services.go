@@ -70,8 +70,8 @@ func MasterDiscoveryServiceName(esName string) string {
 }
 
 // NewMasterDiscoveryService returns the headless service that selects the master-eligible nodes of the given cluster.
-// Elasticsearch nodes use its DNS name as a seed host to discover the master-eligible nodes, which means discovery
-// does not rely on the operator to propagate new Pod IPs.
+// In the "dns" seed host mode (see esv1.SeedHostMode), Elasticsearch nodes use its DNS name as the seed host to
+// discover the master-eligible nodes, which means discovery does not rely on the operator to propagate new Pod IPs.
 // It does not inherit the spec defined within the Elasticsearch custom resource: it must stay headless and must
 // select master-eligible nodes only.
 func NewMasterDiscoveryService(es esv1.Elasticsearch, meta metadata.Metadata) *corev1.Service {

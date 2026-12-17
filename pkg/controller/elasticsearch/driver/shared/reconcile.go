@@ -83,7 +83,8 @@ func ReconcileSharedResources(
 		return nil, results.WithError(err)
 	}
 
-	// Reconcile master discovery service. Its DNS name is one of the seed hosts.
+	// Reconcile master discovery service. Its DNS name is the seed host in the "dns" seed host mode, the default.
+	// It is reconciled whatever the mode, so that the DNS name already resolves when the mode is changed.
 	if _, err := common.ReconcileService(ctx, client, services.NewMasterDiscoveryService(es, meta), &es); err != nil {
 		return nil, results.WithError(err)
 	}
@@ -310,7 +311,7 @@ func ReconcileSharedResources(
 		}
 	}
 
-	// Compute seed hosts based on current masters with a podIP
+	// Compute seed hosts based on the seed host mode and on the current masters with a podIP
 	if err := settings.UpdateSeedHostsConfigMap(ctx, client, es, resourcesState.AllPods, meta); err != nil {
 		esClient.Close()
 		return nil, results.WithError(err)
