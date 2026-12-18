@@ -392,6 +392,14 @@ func Test_resolveSeedHostMode(t *testing.T) {
 			wantReason:  "the Pod es1-es-data-0 may not resolve",
 		},
 		{
+			name:        "a nodeSet has the name of the master discovery service: ips, even with the dns annotation",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "dns"},
+			nodeSets:    []esv1.NodeSet{{Name: "masters"}, {Name: "master-discovery"}},
+			pods:        []corev1.Pod{clusterDNSPod},
+			want:        esv1.SeedHostModeIPs,
+			wantReason:  "the master discovery service cannot be created",
+		},
+		{
 			name:        "dns annotation takes precedence over the existing Pods and the nodeSets",
 			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "dns"},
 			nodeSets:    []esv1.NodeSet{hostNetworkNodeSet},

@@ -758,8 +758,24 @@ func (es Elasticsearch) SeedHostModeFromAnnotation() (SeedHostMode, bool) {
 	}
 }
 
+// MasterDiscoveryServiceNameConflict returns the name of the nodeSet whose StatefulSet, and thus whose headless
+// service, has the same name as the master discovery service, if there is one. The nodeSet may already exist in
+// clusters created before the master discovery service was introduced, and cannot be renamed. For such a cluster the
+// name is left to the headless service of the nodeSet: the master discovery service is not created, and the "dns"
+// seed host mode is not available.
+func (es Elasticsearch) MasterDiscoveryServiceNameConflict() (string, bool) {
+	for _, nodeSet := range es.Spec.NodeSets {
+		if StatefulSet(es.Name, nodeSet.Name) == MasterDiscoveryService(es.Name) {
+			return nodeSet.Name, true
+		}
+	}
+	return "", false
+}
+
 // ResolveSeedHostMode returns the seed host mode of the cluster:
-//   - the mode set with the SeedHostsModeAnnotation, if it holds a supported value
+//   - SeedHostModeIPs, if the master discovery service cannot be created (see MasterDiscoveryServiceNameConflict).
+//     It takes precedence over the annotation: there is no DNS name to use as a seed host.
+//   - otherwise the mode set with the SeedHostsModeAnnotation, if it holds a supported value
 //   - otherwise SeedHostModeIPs, if the Pod template of at least one nodeSet may prevent its Pods from resolving the
 //     DNS name of the master discovery service (see PodUsesClusterDNS). All the nodeSets are inspected, not only the
 //     master-eligible ones: all the nodes read the seed hosts to discover the master-eligible nodes.
@@ -771,7 +787,13 @@ func (es Elasticsearch) ResolveSeedHostMode() SeedHostMode {
 
 // ResolveSeedHostModeWithReason returns the seed host mode of the cluster as ResolveSeedHostMode does, along with
 // a short description of why this mode is selected, to be reported to the user.
-func (es Elasticsearch) ResolveSeedHostModeWithReason() (SeedHostMode, string) {
+func (es Elasticsearch) ResolveSeedHostModeWithReason() (mode SeedHostMode, reason string) {
+	if nodeSetName, isConflict := es.MasterDiscoveryServiceNameConflict(); isConflict {
+		return SeedHostModeIPs, fmt.Sprintf(
+			"the master discovery service cannot be created: the headless service of the nodeSet %s has the same name",
+			nodeSetName,
+		)
+	}
 	if mode, isSet := es.SeedHostModeFromAnnotation(); isSet {
 		return mode, fmt.Sprintf("set with the annotation %s", SeedHostsModeAnnotation)
 	}

@@ -28,6 +28,7 @@ const (
 	zoneAwarenessAffinityDoesNotExistWarningMsg = "Zone awareness injects an Exists requirement for the topology key; DoesNotExist on the same key makes this node selector term unsatisfiable, though other OR'd terms may still allow scheduling"
 	zoneAwarenessAffinityNotInWarningMsg        = "Zone awareness may conflict with required node affinity using NotIn on the topology key; this can make pods unschedulable depending on node labels"
 	managedFalseDeprecationWarningMsg           = "eck.k8s.elastic.co/managed is deprecated, use eck.k8s.elastic.co/pause-orchestration instead"
+	masterDiscoveryNodeSetNameWarningMsg        = "This nodeSet name is the name of the master discovery service, which is not created; the seed hosts are the IPs of the master nodes instead of the DNS name of this service"
 	pluginsInitContainerWarningMsg              = "Init containers that run elasticsearch-plugin fail when spec.plugins is set; move these plugins to spec.plugins"
 )
 
@@ -37,6 +38,27 @@ var warnings = []validation{
 	validZoneAwarenessAffinityWarnings,
 	managedFalseDeprecationWarning,
 	pluginsWarnings,
+	masterDiscoveryNodeSetNameWarning,
+}
+
+// masterDiscoveryNodeSetNameWarning warns about a nodeSet whose headless service has the same name as the master
+// discovery service. It is a warning and not an error: such a nodeSet may exist in a cluster created before the
+// master discovery service was introduced, and a nodeSet cannot be renamed.
+func masterDiscoveryNodeSetNameWarning(es esv1.Elasticsearch) field.ErrorList {
+	nodeSetName, isConflict := es.MasterDiscoveryServiceNameConflict()
+	if !isConflict {
+		return nil
+	}
+	for i, nodeSet := range es.Spec.NodeSets {
+		if nodeSet.Name == nodeSetName {
+			return field.ErrorList{field.Invalid(
+				field.NewPath("spec").Child("nodeSets").Index(i).Child("name"),
+				nodeSetName,
+				masterDiscoveryNodeSetNameWarningMsg,
+			)}
+		}
+	}
+	return nil
 }
 
 // deprecatedStackVersionWarning returns a field error when the stack version is deprecated (EOL).

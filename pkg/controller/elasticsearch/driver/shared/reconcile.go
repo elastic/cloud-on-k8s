@@ -85,8 +85,12 @@ func ReconcileSharedResources(
 
 	// Reconcile master discovery service. Its DNS name is the seed host in the "dns" seed host mode, the default.
 	// It is reconciled whatever the mode, so that the DNS name already resolves when the mode is changed.
-	if _, err := common.ReconcileService(ctx, client, services.NewMasterDiscoveryService(es, meta), &es); err != nil {
-		return nil, results.WithError(err)
+	// It is not reconciled if the headless service of a nodeSet has the same name: the cluster then uses the "ips"
+	// seed host mode, see esv1.Elasticsearch.ResolveSeedHostMode.
+	if _, isConflict := es.MasterDiscoveryServiceNameConflict(); !isConflict {
+		if _, err := common.ReconcileService(ctx, client, services.NewMasterDiscoveryService(es, meta), &es); err != nil {
+			return nil, results.WithError(err)
+		}
 	}
 
 	// Reconcile external service.
