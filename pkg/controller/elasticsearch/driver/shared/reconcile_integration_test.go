@@ -306,10 +306,15 @@ func TestReconcileSharedResources(t *testing.T) {
 		{
 			name: "a nodeSet has the name of the master discovery service - the service is not created, seed hosts are IPs",
 			// nil listeningServer because there's no pod
-			params: mustBuildParams(
-				t, nil, esWithNameConflict.Spec.Version, services.InternalServiceURL(esWithNameConflict), 0,
-				&esWithNameConflict,
-			),
+			params: func() driver.Parameters {
+				params := mustBuildParams(
+					t, nil, esWithNameConflict.Spec.Version, services.InternalServiceURL(esWithNameConflict), 0,
+					&esWithNameConflict,
+				)
+				// mustBuildParams always reconciles baseStatefulElasticsearch
+				params.ES = *esWithNameConflict.DeepCopy()
+				return params
+			}(),
 			expectedServices: map[string]corev1.Service{
 				esv1.TransportService(clusterName):        newService(&esWithNameConflict, transport, "1"),
 				services.ExternalServiceName(clusterName): newService(&esWithNameConflict, external, "1"),
@@ -496,6 +501,19 @@ func buildExpectedCertData(es esv1.Elasticsearch, numRemoteCAs int) map[string]e
 		},
 	}
 
+	httpDNSNames := []string{
+		httpCommonName,
+		es.Name + "-es-http",
+		es.Name + "-es-http.test-ns.svc",
+		es.Name + "-es-http.test-ns",
+		es.Name + "-es-internal-http.test-ns.svc",
+		es.Name + "-es-internal-http.test-ns",
+	}
+	// the Pods of each nodeSet are covered by a wildcard on the headless service of the nodeSet
+	for _, nodeSet := range es.Spec.NodeSets {
+		httpDNSNames = append(httpDNSNames, "*."+esv1.StatefulSet(es.Name, nodeSet.Name)+".test-ns.svc")
+	}
+
 	transportCACommonName := es.Name + "-transport"
 	transportIssuer := pkix.Name{
 		OrganizationalUnit: []string{es.Name},
@@ -528,17 +546,10 @@ func buildExpectedCertData(es esv1.Elasticsearch, numRemoteCAs int) map[string]e
 		certificates.InternalCertsSecretName(esv1.ESNamer, es.Name): {
 			certificates.CertFileName: {
 				{
-					issuer:  httpCAIssuer,
-					subject: httpSubject,
-					isCA:    false,
-					dnsNames: []string{
-						httpCommonName,
-						es.Name + "-es-http",
-						es.Name + "-es-http.test-ns.svc",
-						es.Name + "-es-http.test-ns",
-						es.Name + "-es-internal-http.test-ns.svc",
-						es.Name + "-es-internal-http.test-ns",
-					},
+					issuer:   httpCAIssuer,
+					subject:  httpSubject,
+					isCA:     false,
+					dnsNames: httpDNSNames,
 				},
 				{
 					issuer:   httpCAIssuer,
@@ -560,17 +571,10 @@ func buildExpectedCertData(es esv1.Elasticsearch, numRemoteCAs int) map[string]e
 		certificates.PublicCertsSecretName(esv1.ESNamer, es.Name): {
 			certificates.CertFileName: {
 				{
-					issuer:  httpCAIssuer,
-					subject: httpSubject,
-					isCA:    false,
-					dnsNames: []string{
-						httpCommonName,
-						es.Name + "-es-http",
-						es.Name + "-es-http.test-ns.svc",
-						es.Name + "-es-http.test-ns",
-						es.Name + "-es-internal-http.test-ns.svc",
-						es.Name + "-es-internal-http.test-ns",
-					},
+					issuer:   httpCAIssuer,
+					subject:  httpSubject,
+					isCA:     false,
+					dnsNames: httpDNSNames,
 				},
 				{
 					issuer:   httpCAIssuer,
@@ -622,6 +626,20 @@ func buildExpectedCertData(es esv1.Elasticsearch, numRemoteCAs int) map[string]e
 				},
 			},
 		},
+	}
+
+	// transport certs of each nodeSet: only the CA as long as the nodeSet has no Pod
+	for _, nodeSet := range es.Spec.NodeSets {
+		cd[esv1.StatefulSetTransportCertificatesSecret(esv1.StatefulSet(es.Name, nodeSet.Name))] = expectedCertData{
+			certificates.CAFileName: {
+				{
+					issuer:   transportIssuer,
+					subject:  transportIssuer,
+					isCA:     true,
+					dnsNames: nil,
+				},
+			},
+		}
 	}
 
 	if numRemoteCAs > 0 {
