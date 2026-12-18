@@ -107,7 +107,26 @@ func validations(ctx context.Context, checker license.Checker, exposedNodeLabels
 		validPKIRealm,
 		validClientCertificateAuthorities,
 		func(es esv1.Elasticsearch) field.ErrorList { return commonv1.CheckPauseOrchestrationAnnotation(&es) },
+		validSeedHostsMode,
 	}
+}
+
+// validSeedHostsMode checks that the seed hosts mode annotation, if set, holds a supported value. Values are case
+// sensitive. An unsupported value is rejected instead of being ignored: the operator would otherwise select the mode
+// by itself, while the user believes that the requested mode, for instance a rollback to "ips", is applied.
+func validSeedHostsMode(es esv1.Elasticsearch) field.ErrorList {
+	value, isSet := es.Annotations[esv1.SeedHostsModeAnnotation]
+	if !isSet {
+		return nil
+	}
+	if _, isSupported := es.SeedHostModeFromAnnotation(); isSupported {
+		return nil
+	}
+	return field.ErrorList{field.NotSupported(
+		field.NewPath("metadata").Child("annotations").Key(esv1.SeedHostsModeAnnotation),
+		value,
+		esv1.SupportedSeedHostModes,
+	)}
 }
 
 // validNodeLabels checks that all node labels requested via the downward-node-labels annotation

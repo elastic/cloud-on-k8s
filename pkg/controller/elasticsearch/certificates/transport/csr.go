@@ -98,6 +98,9 @@ func buildGeneralNames(
 		// add the transport service name for remote cluster connections initially connecting through the service
 		// the DNS name has to match the seed hosts configured in the remote cluster settings
 		{DNSName: fmt.Sprintf("%s.%s.svc", esv1.TransportService(cluster.Name), cluster.Namespace)},
+		// add the master discovery service name: in the "dns" seed host mode it is the seed host of the nodes, and the
+		// DNS name has to match it when xpack.security.transport.ssl.verification_mode is set to "full"
+		{DNSName: fmt.Sprintf("%s.%s.svc", esv1.MasterDiscoveryService(cluster.Name), cluster.Namespace)},
 		// add the resolvable DNS name of the Pod as published by Elasticsearch
 		{DNSName: fmt.Sprintf("%s.%s", pod.Name, svcName)},
 		{IPAddress: netutil.IPToRFCForm(podIP)},

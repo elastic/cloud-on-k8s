@@ -6,6 +6,7 @@ package settings
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"reflect"
 	"sort"
@@ -53,17 +54,21 @@ func masterDiscoveryServiceHost(es esv1.Elasticsearch) string {
 // In addition to the Pod templates of the nodeSets, it inspects the existing Pods: they may not have been updated yet
 // to match the current Pod template, in which case they may still not be able to resolve the DNS name of the master
 // discovery service. As for the Pod templates, the mode set by the user with an annotation takes precedence.
-func resolveSeedHostMode(es esv1.Elasticsearch, pods []corev1.Pod) esv1.SeedHostMode {
-	mode := es.ResolveSeedHostMode()
+// The mode is returned along with a short description of why it is selected, to be reported in the logs.
+func resolveSeedHostMode(es esv1.Elasticsearch, pods []corev1.Pod) (esv1.SeedHostMode, string) {
+	mode, reason := es.ResolveSeedHostModeWithReason()
 	if _, isSet := es.SeedHostModeFromAnnotation(); isSet || mode != esv1.SeedHostModeDNS {
-		return mode
+		return mode, reason
 	}
 	for _, pod := range pods {
 		if !esv1.PodUsesClusterDNS(pod.Spec) {
-			return esv1.SeedHostModeIPs
+			return esv1.SeedHostModeIPs, fmt.Sprintf(
+				"the Pod %s may not resolve the DNS name of the master discovery service (hostNetwork: %t, dnsPolicy: %q)",
+				pod.Name, pod.Spec.HostNetwork, pod.Spec.DNSPolicy,
+			)
 		}
 	}
-	return mode
+	return mode, reason
 }
 
 // UpdateSeedHostsConfigMap updates the config map that contains the seed hosts.
@@ -80,7 +85,18 @@ func UpdateSeedHostsConfigMap(
 	defer span.End()
 	log := ulog.FromContext(ctx)
 
-	mode := resolveSeedHostMode(es, pods)
+	mode, modeReason := resolveSeedHostMode(es, pods)
+	if value, isSet := es.Annotations[esv1.SeedHostsModeAnnotation]; isSet {
+		if _, isSupported := es.SeedHostModeFromAnnotation(); !isSupported {
+			// Rejected by the validation of the Elasticsearch resource, which may however be disabled.
+			log.Info("Ignoring unsupported seed hosts mode annotation value",
+				"namespace", es.Namespace, "es_name", es.Name,
+				"annotation", esv1.SeedHostsModeAnnotation, "value", value, "supported_values", esv1.SupportedSeedHostModes,
+				"seed_hosts_mode", mode, "seed_hosts_mode_reason", modeReason)
+		}
+	}
+	log.V(1).Info("Resolved seed hosts mode",
+		"namespace", es.Namespace, "es_name", es.Name, "seed_hosts_mode", mode, "seed_hosts_mode_reason", modeReason)
 	var seedHosts []string
 	switch mode {
 	case esv1.SeedHostModeDNS:
@@ -133,11 +149,13 @@ func UpdateSeedHostsConfigMap(
 				reconciled.Data = expected.Data
 			},
 			PreCreate: func() error {
-				log.Info("Creating seed hosts", "namespace", es.Namespace, "es_name", es.Name, "hosts", seedHosts)
+				log.Info("Creating seed hosts", "namespace", es.Namespace, "es_name", es.Name, "hosts", seedHosts,
+					"seed_hosts_mode", mode, "seed_hosts_mode_reason", modeReason)
 				return nil
 			},
 			PostUpdate: func() {
-				log.Info("Seed hosts updated", "namespace", es.Namespace, "es_name", es.Name, "hosts", seedHosts)
+				log.Info("Seed hosts updated", "namespace", es.Namespace, "es_name", es.Name, "hosts", seedHosts,
+					"seed_hosts_mode", mode, "seed_hosts_mode_reason", modeReason)
 				if mode == esv1.SeedHostModeDNS {
 					// The DNS name does not change: there is no new IP to propagate quickly to the Pods.
 					return
