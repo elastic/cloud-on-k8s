@@ -67,6 +67,7 @@ func Test_createValidatedCertificateTemplate(t *testing.T) {
 func Test_buildGeneralNames(t *testing.T) {
 	expectedCommonName := "test-pod-name.node.test-es-name.test-namespace.es.local"
 	expectedTransportSvcName := "test-es-name-es-transport.test-namespace.svc"
+	expectedMasterDiscoverySvcName := "test-es-name-es-master-discovery.test-namespace.svc"
 
 	mkOtherName := func(name string) certificates.OtherName {
 		otherName, err := (&certificates.UTF8StringValuedOtherName{
@@ -85,6 +86,7 @@ func Test_buildGeneralNames(t *testing.T) {
 		{OtherName: mkOtherName(expectedCommonName)},
 		{DNSName: expectedCommonName},
 		{DNSName: expectedTransportSvcName},
+		{DNSName: expectedMasterDiscoverySvcName},
 		{DNSName: "test-pod-name.test-sset"},
 		{IPAddress: net.ParseIP(testIP).To4()},
 		{IPAddress: net.ParseIP("127.0.0.1").To4()},
@@ -196,6 +198,7 @@ func Test_buildGeneralNames(t *testing.T) {
 					{OtherName: mkOtherName(expectedCommonName)},
 					{DNSName: expectedCommonName},
 					{DNSName: expectedTransportSvcName},
+					{DNSName: expectedMasterDiscoverySvcName},
 					{DNSName: "test-pod-name.test-sset"},
 					{IPAddress: net.ParseIP(testIP).To4()},
 					{IPAddress: net.ParseIP("127.0.0.1").To4()},
@@ -223,6 +226,7 @@ func Test_buildGeneralNames(t *testing.T) {
 					{OtherName: mkOtherName(expectedCommonName)},
 					{DNSName: expectedCommonName},
 					{DNSName: expectedTransportSvcName},
+					{DNSName: expectedMasterDiscoverySvcName},
 					{DNSName: "test-pod-name.test-sset"},
 					{IPAddress: net.ParseIP(testIP).To4()},
 					{IPAddress: net.ParseIP("127.0.0.1").To4()},

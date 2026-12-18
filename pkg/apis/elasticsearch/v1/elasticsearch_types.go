@@ -765,16 +765,29 @@ func (es Elasticsearch) SeedHostModeFromAnnotation() (SeedHostMode, bool) {
 //     master-eligible ones: all the nodes read the seed hosts to discover the master-eligible nodes.
 //   - otherwise DefaultSeedHostMode
 func (es Elasticsearch) ResolveSeedHostMode() SeedHostMode {
+	mode, _ := es.ResolveSeedHostModeWithReason()
+	return mode
+}
+
+// ResolveSeedHostModeWithReason returns the seed host mode of the cluster as ResolveSeedHostMode does, along with
+// a short description of why this mode is selected, to be reported to the user.
+func (es Elasticsearch) ResolveSeedHostModeWithReason() (SeedHostMode, string) {
 	if mode, isSet := es.SeedHostModeFromAnnotation(); isSet {
-		return mode
+		return mode, fmt.Sprintf("set with the annotation %s", SeedHostsModeAnnotation)
 	}
 	for _, nodeSet := range es.Spec.NodeSets {
 		if !PodUsesClusterDNS(nodeSet.PodTemplate.Spec) {
-			return SeedHostModeIPs
+			return SeedHostModeIPs, fmt.Sprintf(
+				"the Pods of the nodeSet %s may not resolve the DNS name of the master discovery service (hostNetwork: %t, dnsPolicy: %q)",
+				nodeSet.Name, nodeSet.PodTemplate.Spec.HostNetwork, nodeSet.PodTemplate.Spec.DNSPolicy,
+			)
 		}
 	}
-	return DefaultSeedHostMode
+	return DefaultSeedHostMode, "default"
 }
+
+// SupportedSeedHostModes are the values supported by the SeedHostsModeAnnotation.
+var SupportedSeedHostModes = []SeedHostMode{SeedHostModeDNS, SeedHostModeIPs}
 
 // PodUsesClusterDNS returns false if a Pod with the given spec may not be able to resolve the names of Kubernetes
 // services, because it does not use the DNS service of the Kubernetes cluster.

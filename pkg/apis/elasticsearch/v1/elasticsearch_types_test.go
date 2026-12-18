@@ -725,3 +725,52 @@ func TestPodUsesClusterDNS(t *testing.T) {
 		})
 	}
 }
+
+func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
+	hostNetworkNodeSet := NodeSet{Name: "data", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{HostNetwork: true}}}
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		nodeSets    []NodeSet
+		wantMode    SeedHostMode
+		wantReason  string
+	}{
+		{
+			name:       "default mode",
+			nodeSets:   []NodeSet{{Name: "masters"}},
+			wantMode:   SeedHostModeDNS,
+			wantReason: "default",
+		},
+		{
+			name:        "mode set with the annotation",
+			annotations: map[string]string{SeedHostsModeAnnotation: "ips"},
+			nodeSets:    []NodeSet{{Name: "masters"}},
+			wantMode:    SeedHostModeIPs,
+			wantReason:  "set with the annotation eck.k8s.elastic.co/seed-hosts-mode",
+		},
+		{
+			name:       "automatic fallback to the ips mode names the nodeSet and its DNS configuration",
+			nodeSets:   []NodeSet{{Name: "masters"}, hostNetworkNodeSet},
+			wantMode:   SeedHostModeIPs,
+			wantReason: `the Pods of the nodeSet data may not resolve the DNS name of the master discovery service (hostNetwork: true, dnsPolicy: "")`,
+		},
+		{
+			name:        "unsupported annotation value is not reported as set with the annotation",
+			annotations: map[string]string{SeedHostsModeAnnotation: "IPs"},
+			nodeSets:    []NodeSet{{Name: "masters"}},
+			wantMode:    SeedHostModeDNS,
+			wantReason:  "default",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := Elasticsearch{
+				ObjectMeta: metav1.ObjectMeta{Annotations: tt.annotations},
+				Spec:       ElasticsearchSpec{NodeSets: tt.nodeSets},
+			}
+			mode, reason := es.ResolveSeedHostModeWithReason()
+			assert.Equal(t, tt.wantMode, mode)
+			assert.Equal(t, tt.wantReason, reason)
+		})
+	}
+}

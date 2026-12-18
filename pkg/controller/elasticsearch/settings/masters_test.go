@@ -6,10 +6,12 @@ package settings
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -21,6 +23,7 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/label"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
+	ulog "github.com/elastic/cloud-on-k8s/v3/pkg/utils/log"
 )
 
 // newPodWithIP creates a new Pod potentially labeled as master with a given podIP
@@ -345,8 +348,8 @@ func TestUpdateSeedHostsConfigMap_PodsAnnotation(t *testing.T) {
 }
 
 func Test_resolveSeedHostMode(t *testing.T) {
-	hostNetworkPod := corev1.Pod{Spec: corev1.PodSpec{HostNetwork: true}}
-	clusterDNSPod := corev1.Pod{Spec: corev1.PodSpec{DNSPolicy: corev1.DNSClusterFirst}}
+	hostNetworkPod := corev1.Pod{Name: "es1-es-data-0", Spec: corev1.PodSpec{HostNetwork: true}}
+	clusterDNSPod := corev1.Pod{Name: "es1-es-masters-0", Spec: corev1.PodSpec{DNSPolicy: corev1.DNSClusterFirst}}
 	hostNetworkNodeSet := esv1.NodeSet{Name: "data", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{HostNetwork: true}}}
 	tests := []struct {
 		name        string
@@ -354,32 +357,39 @@ func Test_resolveSeedHostMode(t *testing.T) {
 		nodeSets    []esv1.NodeSet
 		pods        []corev1.Pod
 		want        esv1.SeedHostMode
+		// wantReason is a part of the reason reported in the logs
+		wantReason string
 	}{
 		{
-			name: "no annotation, no Pod: default mode",
-			want: esv1.SeedHostModeDNS,
+			name:       "no annotation, no Pod: default mode",
+			want:       esv1.SeedHostModeDNS,
+			wantReason: "default",
 		},
 		{
-			name: "no annotation, all Pods use the cluster DNS: default mode",
-			pods: []corev1.Pod{clusterDNSPod, clusterDNSPod},
-			want: esv1.SeedHostModeDNS,
+			name:       "no annotation, all Pods use the cluster DNS: default mode",
+			pods:       []corev1.Pod{clusterDNSPod, clusterDNSPod},
+			want:       esv1.SeedHostModeDNS,
+			wantReason: "default",
 		},
 		{
-			name: "no annotation, an existing Pod does not use the cluster DNS: ips",
-			pods: []corev1.Pod{clusterDNSPod, hostNetworkPod},
-			want: esv1.SeedHostModeIPs,
+			name:       "no annotation, an existing Pod does not use the cluster DNS: ips",
+			pods:       []corev1.Pod{clusterDNSPod, hostNetworkPod},
+			want:       esv1.SeedHostModeIPs,
+			wantReason: "the Pod es1-es-data-0 may not resolve",
 		},
 		{
-			name:     "no annotation, a nodeSet does not use the cluster DNS: ips",
-			nodeSets: []esv1.NodeSet{{Name: "masters"}, hostNetworkNodeSet},
-			pods:     []corev1.Pod{clusterDNSPod},
-			want:     esv1.SeedHostModeIPs,
+			name:       "no annotation, a nodeSet does not use the cluster DNS: ips",
+			nodeSets:   []esv1.NodeSet{{Name: "masters"}, hostNetworkNodeSet},
+			pods:       []corev1.Pod{clusterDNSPod},
+			want:       esv1.SeedHostModeIPs,
+			wantReason: "the Pods of the nodeSet data may not resolve",
 		},
 		{
 			name:        "unknown annotation value, an existing Pod does not use the cluster DNS: ips",
 			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "unknown"},
 			pods:        []corev1.Pod{hostNetworkPod},
 			want:        esv1.SeedHostModeIPs,
+			wantReason:  "the Pod es1-es-data-0 may not resolve",
 		},
 		{
 			name:        "dns annotation takes precedence over the existing Pods and the nodeSets",
@@ -387,12 +397,14 @@ func Test_resolveSeedHostMode(t *testing.T) {
 			nodeSets:    []esv1.NodeSet{hostNetworkNodeSet},
 			pods:        []corev1.Pod{hostNetworkPod},
 			want:        esv1.SeedHostModeDNS,
+			wantReason:  "set with the annotation eck.k8s.elastic.co/seed-hosts-mode",
 		},
 		{
 			name:        "ips annotation takes precedence over the default mode",
 			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "ips"},
 			pods:        []corev1.Pod{clusterDNSPod},
 			want:        esv1.SeedHostModeIPs,
+			wantReason:  "set with the annotation eck.k8s.elastic.co/seed-hosts-mode",
 		},
 	}
 	for _, tt := range tests {
@@ -403,7 +415,80 @@ func Test_resolveSeedHostMode(t *testing.T) {
 				Annotations: tt.annotations,
 				Spec:        esv1.ElasticsearchSpec{NodeSets: tt.nodeSets},
 			}
-			assert.Equal(t, tt.want, resolveSeedHostMode(es, tt.pods))
+			mode, reason := resolveSeedHostMode(es, tt.pods)
+			assert.Equal(t, tt.want, mode)
+			assert.Contains(t, reason, tt.wantReason)
+		})
+	}
+}
+
+// TestUpdateSeedHostsConfigMap_Logs checks that the seed host mode and the reason why it is selected are reported in
+// the logs, so that the user can tell which mode is applied, in particular when it is not the one they expect.
+func TestUpdateSeedHostsConfigMap_Logs(t *testing.T) {
+	hostNetworkPod := newPodWithIP("es1-es-masters-0", "10.0.3.2", true)
+	hostNetworkPod.Spec.HostNetwork = true
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		pods        []corev1.Pod
+		wantLogs    []string
+		// wantNoLogs must not be found in the logs
+		wantNoLogs []string
+	}{
+		{
+			name: "default mode",
+			pods: []corev1.Pod{newPodWithIP("es1-es-masters-0", "10.0.3.2", true)},
+			wantLogs: []string{
+				`"msg"="Creating seed hosts"`,
+				`"seed_hosts_mode"="dns"`,
+				`"seed_hosts_mode_reason"="default"`,
+			},
+			wantNoLogs: []string{"Ignoring unsupported seed hosts mode annotation value"},
+		},
+		{
+			name:        "mode set with the annotation",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "ips"},
+			pods:        []corev1.Pod{newPodWithIP("es1-es-masters-0", "10.0.3.2", true)},
+			wantLogs: []string{
+				`"seed_hosts_mode"="ips"`,
+				`"seed_hosts_mode_reason"="set with the annotation eck.k8s.elastic.co/seed-hosts-mode"`,
+			},
+			wantNoLogs: []string{"Ignoring unsupported seed hosts mode annotation value"},
+		},
+		{
+			name: "automatic fallback to the ips mode",
+			pods: []corev1.Pod{hostNetworkPod},
+			wantLogs: []string{
+				`"seed_hosts_mode"="ips"`,
+				"the Pod es1-es-masters-0 may not resolve the DNS name of the master discovery service (hostNetwork: true",
+			},
+		},
+		{
+			name:        "unsupported annotation value",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "IPs"},
+			pods:        []corev1.Pod{newPodWithIP("es1-es-masters-0", "10.0.3.2", true)},
+			wantLogs: []string{
+				`"msg"="Ignoring unsupported seed hosts mode annotation value"`,
+				`"value"="IPs"`,
+				`"seed_hosts_mode"="dns"`,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs strings.Builder
+			logger := funcr.New(func(prefix, args string) { logs.WriteString(args + "\n") }, funcr.Options{Verbosity: 1})
+			ctx := ulog.AddToContext(context.Background(), logger)
+			es := esv1.Elasticsearch{Name: "es1", Namespace: "ns1", Annotations: tt.annotations}
+
+			require.NoError(t, UpdateSeedHostsConfigMap(ctx, k8s.NewFakeClient(), es, tt.pods, metadata.Metadata{}))
+
+			for _, want := range tt.wantLogs {
+				assert.Contains(t, logs.String(), want)
+			}
+			for _, wantNo := range tt.wantNoLogs {
+				assert.NotContains(t, logs.String(), wantNo)
+			}
 		})
 	}
 }
