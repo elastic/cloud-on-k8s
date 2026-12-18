@@ -755,6 +755,19 @@ func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
 			wantReason: `the Pods of the nodeSet data may not resolve the DNS name of the master discovery service (hostNetwork: true, dnsPolicy: "")`,
 		},
 		{
+			name:       "a nodeSet has the name of the master discovery service: ips",
+			nodeSets:   []NodeSet{{Name: "masters"}, {Name: "master-discovery"}},
+			wantMode:   SeedHostModeIPs,
+			wantReason: "the master discovery service cannot be created: the headless service of the nodeSet master-discovery has the same name",
+		},
+		{
+			name:        "a nodeSet with the name of the master discovery service takes precedence over the dns annotation",
+			annotations: map[string]string{SeedHostsModeAnnotation: "dns"},
+			nodeSets:    []NodeSet{{Name: "master-discovery"}},
+			wantMode:    SeedHostModeIPs,
+			wantReason:  "the master discovery service cannot be created: the headless service of the nodeSet master-discovery has the same name",
+		},
+		{
 			name:        "unsupported annotation value is not reported as set with the annotation",
 			annotations: map[string]string{SeedHostsModeAnnotation: "IPs"},
 			nodeSets:    []NodeSet{{Name: "masters"}},
@@ -771,6 +784,33 @@ func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
 			mode, reason := es.ResolveSeedHostModeWithReason()
 			assert.Equal(t, tt.wantMode, mode)
 			assert.Equal(t, tt.wantReason, reason)
+		})
+	}
+}
+
+func TestElasticsearch_MasterDiscoveryServiceNameConflict(t *testing.T) {
+	tests := []struct {
+		name         string
+		nodeSets     []NodeSet
+		wantNodeSet  string
+		wantConflict bool
+	}{
+		{name: "no nodeSet"},
+		{name: "no conflict", nodeSets: []NodeSet{{Name: "masters"}, {Name: "data"}}},
+		{name: "similar names are not a conflict", nodeSets: []NodeSet{{Name: "master"}, {Name: "discovery"}, {Name: "master-discovery-2"}}},
+		{
+			name:         "a nodeSet has the name of the master discovery service",
+			nodeSets:     []NodeSet{{Name: "masters"}, {Name: "master-discovery"}},
+			wantNodeSet:  "master-discovery",
+			wantConflict: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := Elasticsearch{ObjectMeta: metav1.ObjectMeta{Name: "es"}, Spec: ElasticsearchSpec{NodeSets: tt.nodeSets}}
+			nodeSet, isConflict := es.MasterDiscoveryServiceNameConflict()
+			assert.Equal(t, tt.wantNodeSet, nodeSet)
+			assert.Equal(t, tt.wantConflict, isConflict)
 		})
 	}
 }

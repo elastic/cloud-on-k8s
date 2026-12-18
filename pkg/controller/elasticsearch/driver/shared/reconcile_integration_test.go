@@ -119,6 +119,10 @@ func TestReconcileSharedResources(t *testing.T) {
 	}))
 	defer esServer.Close()
 
+	// the headless service of the nodeSet "master-discovery" has the name of the master discovery service
+	esWithNameConflict := *baseStatefulElasticsearch.DeepCopy()
+	esWithNameConflict.Spec.NodeSets = []esv1.NodeSet{{Name: "masters", Count: 1}, {Name: "master-discovery", Count: 1}}
+
 	tests := []struct {
 		name                 string
 		params               driver.Parameters
@@ -289,6 +293,38 @@ func TestReconcileSharedResources(t *testing.T) {
 			expectedCerts:      buildExpectedCertData(baseStatefulElasticsearch, 0),
 			expectedSecrets:    mustBuildExpectedSecrets(t, &baseStatefulElasticsearch, "1"),
 			expectedConfigMaps: mustBuildExpectedConfigMaps(t, &baseStatefulElasticsearch, "1", nil),
+			expectedState: &ReconcileState{
+				Meta: metadata.Metadata{
+					Labels:      expectedStateLabels(clusterName),
+					Annotations: nil,
+				},
+				ESReachable: false,
+			},
+			expectReconciliation: false,
+			expectESClient:       false,
+		},
+		{
+			name: "a nodeSet has the name of the master discovery service - the service is not created, seed hosts are IPs",
+			// nil listeningServer because there's no pod
+			params: mustBuildParams(
+				t, nil, esWithNameConflict.Spec.Version, services.InternalServiceURL(esWithNameConflict), 0,
+				&esWithNameConflict,
+			),
+			expectedServices: map[string]corev1.Service{
+				esv1.TransportService(clusterName):        newService(&esWithNameConflict, transport, "1"),
+				services.ExternalServiceName(clusterName): newService(&esWithNameConflict, external, "1"),
+				services.InternalServiceName(clusterName): newService(&esWithNameConflict, internal, "1"),
+			},
+			expectedCerts:   buildExpectedCertData(esWithNameConflict, 0),
+			expectedSecrets: mustBuildExpectedSecrets(t, &esWithNameConflict, "1"),
+			expectedConfigMaps: func() map[string]corev1.ConfigMap {
+				configMaps := mustBuildExpectedConfigMaps(t, &esWithNameConflict, "1", nil)
+				// "ips" seed host mode, and there is no master Pod with an IP yet
+				seedHosts := configMaps[esv1.UnicastHostsConfigMap(clusterName)]
+				seedHosts.Data = map[string]string{volume.UnicastHostsFile: ""}
+				configMaps[esv1.UnicastHostsConfigMap(clusterName)] = seedHosts
+				return configMaps
+			}(),
 			expectedState: &ReconcileState{
 				Meta: metadata.Metadata{
 					Labels:      expectedStateLabels(clusterName),

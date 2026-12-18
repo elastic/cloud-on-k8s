@@ -57,6 +57,7 @@ func masterDiscoveryServiceHost(es esv1.Elasticsearch) string {
 // The mode is returned along with a short description of why it is selected, to be reported in the logs.
 func resolveSeedHostMode(es esv1.Elasticsearch, pods []corev1.Pod) (esv1.SeedHostMode, string) {
 	mode, reason := es.ResolveSeedHostModeWithReason()
+	// a mode other than the default one is either set by the user or enforced: there is nothing more to inspect
 	if _, isSet := es.SeedHostModeFromAnnotation(); isSet || mode != esv1.SeedHostModeDNS {
 		return mode, reason
 	}
