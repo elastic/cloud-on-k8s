@@ -655,8 +655,8 @@ func TestElasticsearch_ResolveSeedHostMode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			es := Elasticsearch{
-				ObjectMeta: metav1.ObjectMeta{Annotations: tt.annotations},
-				Spec:       ElasticsearchSpec{NodeSets: tt.nodeSets},
+				Annotations: tt.annotations,
+				Spec:        ElasticsearchSpec{NodeSets: tt.nodeSets},
 			}
 			assert.Equal(t, tt.want, es.ResolveSeedHostMode())
 
@@ -778,8 +778,8 @@ func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			es := Elasticsearch{
-				ObjectMeta: metav1.ObjectMeta{Annotations: tt.annotations},
-				Spec:       ElasticsearchSpec{NodeSets: tt.nodeSets},
+				Annotations: tt.annotations,
+				Spec:        ElasticsearchSpec{NodeSets: tt.nodeSets},
 			}
 			mode, reason := es.ResolveSeedHostModeWithReason()
 			assert.Equal(t, tt.wantMode, mode)
@@ -807,7 +807,7 @@ func TestElasticsearch_MasterDiscoveryServiceNameConflict(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			es := Elasticsearch{ObjectMeta: metav1.ObjectMeta{Name: "es"}, Spec: ElasticsearchSpec{NodeSets: tt.nodeSets}}
+			es := Elasticsearch{Name: "es", Spec: ElasticsearchSpec{NodeSets: tt.nodeSets}}
 			nodeSet, isConflict := es.MasterDiscoveryServiceNameConflict()
 			assert.Equal(t, tt.wantNodeSet, nodeSet)
 			assert.Equal(t, tt.wantConflict, isConflict)
