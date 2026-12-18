@@ -859,6 +859,117 @@ func Test_Driver_handleUpgrades_restartShutdownCompletesAfterRequest(t *testing.
 	}
 }
 
+// Test_Driver_handleUpgrades_pendingShutdownDoesNotHoldReadyPods covers two Pods approved for a restart at the same
+// time, where the shutdown of the second one in the deletion order completes first: it is deleted without waiting for
+// the first one, whose shutdown is kept, and which is deleted once its own shutdown is complete.
+// See https://github.com/elastic/cloud-on-k8s/issues/9655.
+func Test_Driver_handleUpgrades_pendingShutdownDoesNotHoldReadyPods(t *testing.T) {
+	esVersion := "8.1.0"
+	es := esv1.Elasticsearch{
+		Name: TestEsName, Namespace: TestEsNamespace,
+		Spec: esv1.ElasticsearchSpec{
+			Version:        esVersion,
+			UpdateStrategy: esv1.UpdateStrategy{ChangeBudget: esv1.ChangeBudget{MaxUnavailable: new(int32(2))}},
+		},
+		Status: esv1.ElasticsearchStatus{Version: esVersion},
+	}
+	outdated := appsv1.StatefulSetStatus{CurrentRevision: "rev-a", UpdateRevision: "rev-b", UpdatedReplicas: 0, Replicas: 3}
+	statefulSet := sset.TestSset{Name: "data", Namespace: TestEsNamespace, ClusterName: TestEsName, Version: esVersion, Replicas: 3, Data: true, Status: outdated}.Build()
+	buildPod := func(name, revision string) *corev1.Pod {
+		pod := sset.TestPod{
+			Name: name, Namespace: TestEsNamespace, ClusterName: TestEsName, StatefulSetName: "data",
+			Version: esVersion, Revision: revision, Data: true, Ready: true,
+		}.Build()
+		return &pod
+	}
+	podNames := []string{"data-0", "data-1", "data-2"}
+	objects := make([]client.Object, 0, len(podNames)+2)
+	objects = append(objects, &es, &statefulSet)
+	nodes := map[string]esclient.Node{}
+	for _, name := range podNames {
+		objects = append(objects, buildPod(name, "rev-a"))
+		nodes["id-"+name] = esclient.Node{Name: name}
+	}
+
+	ctx := context.Background()
+	k8sClient := k8s.NewFakeClient(objects...)
+	esClient := &fakeESClient{
+		version: version.MustParse(esVersion),
+		nodes:   esclient.Nodes{Nodes: nodes},
+		health:  esclient.Health{Status: esv1.ElasticsearchGreenHealth},
+		// the shutdowns are reported in progress right after they are requested
+		RegisterPutShutdowns: true,
+	}
+	d := &Driver{
+		Client:         k8sClient,
+		ES:             es,
+		Expectations:   expectations.NewExpectations(k8sClient, &appsv1.StatefulSet{}),
+		ReconcileState: reconcile.MustNewState(es),
+	}
+	expectedResources := nodespec.ResourcesList{{StatefulSet: statefulSet}}
+	handleUpgrades := func() {
+		// the status is reported from scratch by each reconciliation
+		d.ReconcileState = reconcile.MustNewState(es)
+		esState := NewMemoizingESState(ctx, esClient)
+		results := d.handleUpgrades(ctx, esClient, esState, expectedResources, newLeavingNodes(sets.New[string](), esState, nil, esv1.DownscaleOperation{}))
+		_, err := results.Aggregate()
+		require.NoError(t, err)
+	}
+	remainingPods := func() []string {
+		var pods corev1.PodList
+		require.NoError(t, k8sClient.List(ctx, &pods))
+		return names(pods.Items)
+	}
+	completeShutdown := func(nodeID string) {
+		restartShutdown, exists := esClient.Shutdowns[nodeID]
+		require.True(t, exists, "no shutdown for %s", nodeID)
+		restartShutdown.Status = esclient.ShutdownComplete
+		esClient.Shutdowns[nodeID] = restartShutdown
+	}
+	upgradeStatus := func() map[string]esv1.UpgradedNode {
+		status := map[string]esv1.UpgradedNode{}
+		for _, node := range d.ReconcileState.UpgradeReporter.Merge(esv1.UpgradeOperation{}).Nodes {
+			status[node.Name] = node
+		}
+		return status
+	}
+
+	// maxUnavailable allows two restarts: the shutdowns of data-2 and data-1 are requested, none is complete
+	handleUpgrades()
+	require.Equal(t, []shutdownCall{
+		{NodeID: "id-data-2", Type: esclient.Restart},
+		{NodeID: "id-data-1", Type: esclient.Restart},
+	}, esClient.PutShutdownCalls)
+	require.ElementsMatch(t, []string{"data-0", "data-1", "data-2"}, remainingPods())
+
+	// the shutdown of data-1 completes before the one of data-2, which comes first in the deletion order
+	completeShutdown("id-data-1")
+	handleUpgrades()
+	require.ElementsMatch(t, []string{"data-0", "data-2"}, remainingPods())
+	// the shutdown of data-2 is kept, and not requested again
+	require.Contains(t, esClient.Shutdowns, "id-data-2")
+	require.Len(t, esClient.PutShutdownCalls, 2)
+	status := upgradeStatus()
+	require.Equal(t, "DELETED", status["data-1"].Status)
+	require.Equal(t, "PENDING", status["data-2"].Status)
+	require.Equal(t, new(pendingShutdownMessage), status["data-2"].Message)
+
+	// data-1 is back with the new revision, and data-2 is deleted once its own shutdown is complete
+	restarted := buildPod("data-1", "rev-b")
+	restarted.UID = "restarted" // not the UID of the deleted Pod, whose deletion is expected
+	require.NoError(t, k8sClient.Create(ctx, restarted))
+	completeShutdown("id-data-2")
+	handleUpgrades()
+	require.ElementsMatch(t, []string{"data-0", "data-1"}, remainingPods())
+	require.Equal(t, "DELETED", upgradeStatus()["data-2"].Status)
+	// the shutdown of data-2 is not requested again, the one of data-0 is: maxUnavailable allows its restart
+	require.Equal(t, []shutdownCall{
+		{NodeID: "id-data-2", Type: esclient.Restart},
+		{NodeID: "id-data-1", Type: esclient.Restart},
+		{NodeID: "id-data-0", Type: esclient.Restart},
+	}, esClient.PutShutdownCalls)
+}
+
 // Test_Driver_handleUpgrades_restartedPodWithNewSpecChange covers a Pod that restarted for a spec change and is back in
 // the cluster, but whose completed restart shutdown is not deleted yet when another spec change makes it a pending
 // restart again. Its shutdown is kept, and keeps its readiness port closed: the Pod is not ready, so it is deleted for the
