@@ -65,6 +65,9 @@ const (
 	// Set this annotation to "true" only when all your secure settings are reloadable (S3/Azure/GCS
 	// credentials, remote-cluster API keys, etc.).
 	FileBasedSecureSettingsAnnotation = "eck.k8s.elastic.co/file-based-secure-settings"
+	// SeedHostsModeAnnotation selects the content of the seed hosts file used by the Elasticsearch nodes to discover
+	// the master-eligible nodes. See SeedHostMode for the supported values.
+	SeedHostsModeAnnotation = "eck.k8s.elastic.co/seed-hosts-mode"
 
 	// Kind is inferred from the struct name using reflection in scheme.AddKnownTypes()
 	// we duplicate it as a constant here for practical purposes.
@@ -728,6 +731,104 @@ func (es Elasticsearch) HasDownwardNodeLabels() bool {
 // HasPlugins returns true if plugins are declared in spec.plugins.
 func (es Elasticsearch) HasPlugins() bool {
 	return es.Spec.Plugins != nil && len(es.Spec.Plugins.Items) > 0
+}
+
+// SeedHostMode is the kind of seed hosts the Elasticsearch nodes use to discover the master-eligible nodes.
+type SeedHostMode string
+
+const (
+	// SeedHostModeDNS means that the only seed host is the DNS name of the master discovery headless service.
+	// Kubernetes keeps its records up to date, the operator has no IP to propagate.
+	SeedHostModeDNS SeedHostMode = "dns"
+	// SeedHostModeIPs means that the seed hosts are the IPs of the master-eligible Pods, maintained by the operator.
+	SeedHostModeIPs SeedHostMode = "ips"
+	// DefaultSeedHostMode is the mode used when the SeedHostsModeAnnotation is not set, or is set to an unknown value,
+	// provided that the Elasticsearch Pods can resolve the DNS name of the master discovery service.
+	DefaultSeedHostMode = SeedHostModeDNS
+)
+
+// SeedHostModeFromAnnotation returns the seed host mode set with the SeedHostsModeAnnotation.
+// The boolean is false if the annotation is not set or does not hold a supported value.
+func (es Elasticsearch) SeedHostModeFromAnnotation() (SeedHostMode, bool) {
+	switch mode := SeedHostMode(es.Annotations[SeedHostsModeAnnotation]); mode {
+	case SeedHostModeDNS, SeedHostModeIPs:
+		return mode, true
+	default:
+		return "", false
+	}
+}
+
+// MasterDiscoveryServiceNameConflict returns the name of the nodeSet whose StatefulSet, and thus whose headless
+// service, has the same name as the master discovery service, if there is one. The nodeSet may already exist in
+// clusters created before the master discovery service was introduced, and cannot be renamed. For such a cluster the
+// name is left to the headless service of the nodeSet: the master discovery service is not created, and the "dns"
+// seed host mode is not available.
+func (es Elasticsearch) MasterDiscoveryServiceNameConflict() (string, bool) {
+	for _, nodeSet := range es.Spec.NodeSets {
+		if StatefulSet(es.Name, nodeSet.Name) == MasterDiscoveryService(es.Name) {
+			return nodeSet.Name, true
+		}
+	}
+	return "", false
+}
+
+// ResolveSeedHostMode returns the seed host mode of the cluster:
+//   - SeedHostModeIPs, if the master discovery service cannot be created (see MasterDiscoveryServiceNameConflict).
+//     It takes precedence over the annotation: there is no DNS name to use as a seed host.
+//   - otherwise the mode set with the SeedHostsModeAnnotation, if it holds a supported value
+//   - otherwise SeedHostModeIPs, if the Pod template of at least one nodeSet may prevent its Pods from resolving the
+//     DNS name of the master discovery service (see PodUsesClusterDNS). All the nodeSets are inspected, not only the
+//     master-eligible ones: all the nodes read the seed hosts to discover the master-eligible nodes.
+//   - otherwise DefaultSeedHostMode
+func (es Elasticsearch) ResolveSeedHostMode() SeedHostMode {
+	mode, _ := es.ResolveSeedHostModeWithReason()
+	return mode
+}
+
+// ResolveSeedHostModeWithReason returns the seed host mode of the cluster as ResolveSeedHostMode does, along with
+// a short description of why this mode is selected, to be reported to the user.
+func (es Elasticsearch) ResolveSeedHostModeWithReason() (mode SeedHostMode, reason string) {
+	if nodeSetName, isConflict := es.MasterDiscoveryServiceNameConflict(); isConflict {
+		return SeedHostModeIPs, fmt.Sprintf(
+			"the master discovery service cannot be created: the headless service of the nodeSet %s has the same name",
+			nodeSetName,
+		)
+	}
+	if mode, isSet := es.SeedHostModeFromAnnotation(); isSet {
+		return mode, fmt.Sprintf("set with the annotation %s", SeedHostsModeAnnotation)
+	}
+	for _, nodeSet := range es.Spec.NodeSets {
+		if !PodUsesClusterDNS(nodeSet.PodTemplate.Spec) {
+			return SeedHostModeIPs, fmt.Sprintf(
+				"the Pods of the nodeSet %s may not resolve the DNS name of the master discovery service (hostNetwork: %t, dnsPolicy: %q)",
+				nodeSet.Name, nodeSet.PodTemplate.Spec.HostNetwork, nodeSet.PodTemplate.Spec.DNSPolicy,
+			)
+		}
+	}
+	return DefaultSeedHostMode, "default"
+}
+
+// SupportedSeedHostModes are the values supported by the SeedHostsModeAnnotation.
+var SupportedSeedHostModes = []SeedHostMode{SeedHostModeDNS, SeedHostModeIPs}
+
+// PodUsesClusterDNS returns false if a Pod with the given spec may not be able to resolve the names of Kubernetes
+// services, because it does not use the DNS service of the Kubernetes cluster.
+func PodUsesClusterDNS(spec corev1.PodSpec) bool {
+	switch spec.DNSPolicy {
+	case corev1.DNSClusterFirstWithHostNet:
+		return true
+	case corev1.DNSDefault:
+		// the Pod inherits the DNS configuration of the Kubernetes node
+		return false
+	case corev1.DNSNone:
+		// The Pod only uses the DNS configuration provided by the user in dnsConfig. The operator cannot tell
+		// if it points to the DNS service of the Kubernetes cluster, assume it does not.
+		return false
+	default:
+		// ClusterFirst, which is also the default value: Kubernetes falls back to the DNS configuration of the
+		// Kubernetes node for the Pods which use the host network.
+		return !spec.HostNetwork
+	}
 }
 
 // IsMarkedForDeletion returns true if the Elasticsearch is going to be deleted

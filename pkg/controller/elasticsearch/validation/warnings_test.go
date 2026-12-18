@@ -845,3 +845,31 @@ func Test_pluginsWarnings(t *testing.T) {
 		})
 	}
 }
+
+func Test_masterDiscoveryNodeSetNameWarning(t *testing.T) {
+	tests := []struct {
+		name      string
+		nodeSets  []esv1.NodeSet
+		wantField string
+	}{
+		{name: "no conflict: no warning", nodeSets: []esv1.NodeSet{{Name: "masters"}, {Name: "data"}}},
+		{
+			name:      "a nodeSet has the name of the master discovery service: warning",
+			nodeSets:  []esv1.NodeSet{{Name: "masters"}, {Name: "master-discovery"}},
+			wantField: "spec.nodeSets[1].name",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := esv1.Elasticsearch{Name: "es", Namespace: "ns", Spec: esv1.ElasticsearchSpec{NodeSets: tt.nodeSets}}
+			warnings := masterDiscoveryNodeSetNameWarning(es)
+			if tt.wantField == "" {
+				require.Empty(t, warnings)
+				return
+			}
+			require.Len(t, warnings, 1)
+			require.Equal(t, tt.wantField, warnings[0].Field)
+			require.Equal(t, masterDiscoveryNodeSetNameWarningMsg, warnings[0].Detail)
+		})
+	}
+}

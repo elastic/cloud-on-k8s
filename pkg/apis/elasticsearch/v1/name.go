@@ -26,6 +26,7 @@ const (
 	internalHTTPServiceSuffix                    = "internal-http"
 	remoteClusterServiceSuffix                   = "remote-cluster"
 	transportServiceSuffix                       = "transport"
+	masterDiscoveryServiceSuffix                 = "master-discovery"
 	elasticUserSecretSuffix                      = "elastic-user"
 	internalUsersSecretSuffix                    = "internal-users"
 	unicastHostsConfigMapSuffix                  = "unicast-hosts"
@@ -65,6 +66,7 @@ var (
 		secureSettingsSecretSuffix,
 		keystorePasswordSuffix,
 		httpServiceSuffix,
+		masterDiscoveryServiceSuffix,
 		elasticUserSecretSuffix,
 		rolesAndFileRealmSecretSuffix,
 		internalUsersSecretSuffix,
@@ -151,6 +153,12 @@ func LegacyTransportCertsSecretSuffix(esName string) string {
 
 func TransportService(esName string) string {
 	return ESNamer.Suffix(esName, transportServiceSuffix)
+}
+
+// MasterDiscoveryService returns the name of the headless Service that resolves to the master-eligible nodes
+// of a given cluster. Its DNS name is used as a seed host for discovery.
+func MasterDiscoveryService(esName string) string {
+	return ESNamer.Suffix(esName, masterDiscoveryServiceSuffix)
 }
 
 func InternalHTTPService(esName string) string {

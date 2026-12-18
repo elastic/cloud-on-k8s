@@ -63,6 +63,7 @@ type serviceType int
 
 const (
 	transport serviceType = iota
+	masterDiscovery
 	external
 	internal
 	remote
@@ -118,6 +119,10 @@ func TestReconcileSharedResources(t *testing.T) {
 	}))
 	defer esServer.Close()
 
+	// the headless service of the nodeSet "master-discovery" has the name of the master discovery service
+	esWithNameConflict := *baseStatefulElasticsearch.DeepCopy()
+	esWithNameConflict.Spec.NodeSets = []esv1.NodeSet{{Name: "masters", Count: 1}, {Name: "master-discovery", Count: 1}}
+
 	tests := []struct {
 		name                 string
 		params               driver.Parameters
@@ -139,6 +144,7 @@ func TestReconcileSharedResources(t *testing.T) {
 			),
 			expectedServices: map[string]corev1.Service{
 				esv1.TransportService(clusterName):        newService(&baseStatefulElasticsearch, transport, "1"),
+				esv1.MasterDiscoveryService(clusterName):  newService(&baseStatefulElasticsearch, masterDiscovery, "1"),
 				services.ExternalServiceName(clusterName): newService(&baseStatefulElasticsearch, external, "1"),
 				services.InternalServiceName(clusterName): newService(&baseStatefulElasticsearch, internal, "1"),
 			},
@@ -170,6 +176,7 @@ func TestReconcileSharedResources(t *testing.T) {
 			}(),
 			expectedServices: map[string]corev1.Service{
 				esv1.TransportService(clusterName):             newService(&baseStatefulElasticsearch, transport, "1"),
+				esv1.MasterDiscoveryService(clusterName):       newService(&baseStatefulElasticsearch, masterDiscovery, "1"),
 				services.ExternalServiceName(clusterName):      newService(&baseStatefulElasticsearch, external, "1"),
 				services.InternalServiceName(clusterName):      newService(&baseStatefulElasticsearch, internal, "1"),
 				services.RemoteClusterServiceName(clusterName): newService(&baseStatefulElasticsearch, remote, "1"),
@@ -209,6 +216,7 @@ func TestReconcileSharedResources(t *testing.T) {
 			}(),
 			expectedServices: map[string]corev1.Service{
 				esv1.TransportService(clusterName):             newService(&baseStatefulElasticsearch, transport, "1"),
+				esv1.MasterDiscoveryService(clusterName):       newService(&baseStatefulElasticsearch, masterDiscovery, "1"),
 				services.ExternalServiceName(clusterName):      newService(&baseStatefulElasticsearch, external, "1"),
 				services.InternalServiceName(clusterName):      newService(&baseStatefulElasticsearch, internal, "1"),
 				services.RemoteClusterServiceName(clusterName): newService(&baseStatefulElasticsearch, remote, "1"),
@@ -252,6 +260,7 @@ func TestReconcileSharedResources(t *testing.T) {
 			),
 			expectedServices: map[string]corev1.Service{
 				esv1.TransportService(clusterName):        newService(&baseStatefulElasticsearch, transport, "1"),
+				esv1.MasterDiscoveryService(clusterName):  newService(&baseStatefulElasticsearch, masterDiscovery, "1"),
 				services.ExternalServiceName(clusterName): newService(&baseStatefulElasticsearch, external, "1"),
 				services.InternalServiceName(clusterName): newService(&baseStatefulElasticsearch, internal, "1"),
 			},
@@ -277,12 +286,50 @@ func TestReconcileSharedResources(t *testing.T) {
 			),
 			expectedServices: map[string]corev1.Service{
 				esv1.TransportService(clusterName):        newService(&baseStatefulElasticsearch, transport, "1"),
+				esv1.MasterDiscoveryService(clusterName):  newService(&baseStatefulElasticsearch, masterDiscovery, "1"),
 				services.ExternalServiceName(clusterName): newService(&baseStatefulElasticsearch, external, "1"),
 				services.InternalServiceName(clusterName): newService(&baseStatefulElasticsearch, internal, "1"),
 			},
 			expectedCerts:      buildExpectedCertData(baseStatefulElasticsearch, 0),
 			expectedSecrets:    mustBuildExpectedSecrets(t, &baseStatefulElasticsearch, "1"),
 			expectedConfigMaps: mustBuildExpectedConfigMaps(t, &baseStatefulElasticsearch, "1", nil),
+			expectedState: &ReconcileState{
+				Meta: metadata.Metadata{
+					Labels:      expectedStateLabels(clusterName),
+					Annotations: nil,
+				},
+				ESReachable: false,
+			},
+			expectReconciliation: false,
+			expectESClient:       false,
+		},
+		{
+			name: "a nodeSet has the name of the master discovery service - the service is not created, seed hosts are IPs",
+			// nil listeningServer because there's no pod
+			params: func() driver.Parameters {
+				params := mustBuildParams(
+					t, nil, esWithNameConflict.Spec.Version, services.InternalServiceURL(esWithNameConflict), 0,
+					&esWithNameConflict,
+				)
+				// mustBuildParams always reconciles baseStatefulElasticsearch
+				params.ES = *esWithNameConflict.DeepCopy()
+				return params
+			}(),
+			expectedServices: map[string]corev1.Service{
+				esv1.TransportService(clusterName):        newService(&esWithNameConflict, transport, "1"),
+				services.ExternalServiceName(clusterName): newService(&esWithNameConflict, external, "1"),
+				services.InternalServiceName(clusterName): newService(&esWithNameConflict, internal, "1"),
+			},
+			expectedCerts:   buildExpectedCertData(esWithNameConflict, 0),
+			expectedSecrets: mustBuildExpectedSecrets(t, &esWithNameConflict, "1"),
+			expectedConfigMaps: func() map[string]corev1.ConfigMap {
+				configMaps := mustBuildExpectedConfigMaps(t, &esWithNameConflict, "1", nil)
+				// "ips" seed host mode, and there is no master Pod with an IP yet
+				seedHosts := configMaps[esv1.UnicastHostsConfigMap(clusterName)]
+				seedHosts.Data = map[string]string{volume.UnicastHostsFile: ""}
+				configMaps[esv1.UnicastHostsConfigMap(clusterName)] = seedHosts
+				return configMaps
+			}(),
 			expectedState: &ReconcileState{
 				Meta: metadata.Metadata{
 					Labels:      expectedStateLabels(clusterName),
@@ -303,6 +350,7 @@ func TestReconcileSharedResources(t *testing.T) {
 			),
 			expectedServices: map[string]corev1.Service{
 				esv1.TransportService(clusterName):        newService(&baseStatefulElasticsearch, transport, "1"),
+				esv1.MasterDiscoveryService(clusterName):  newService(&baseStatefulElasticsearch, masterDiscovery, "1"),
 				services.ExternalServiceName(clusterName): newService(&baseStatefulElasticsearch, external, "1"),
 				services.InternalServiceName(clusterName): newService(&baseStatefulElasticsearch, internal, "1"),
 			},
@@ -329,6 +377,7 @@ func TestReconcileSharedResources(t *testing.T) {
 			),
 			expectedServices: map[string]corev1.Service{
 				esv1.TransportService(clusterName):        newService(&baseStatefulElasticsearch, transport, "1"),
+				esv1.MasterDiscoveryService(clusterName):  newService(&baseStatefulElasticsearch, masterDiscovery, "1"),
 				services.ExternalServiceName(clusterName): newService(&baseStatefulElasticsearch, external, "1"),
 				services.InternalServiceName(clusterName): newService(&baseStatefulElasticsearch, internal, "1"),
 			},
@@ -452,6 +501,19 @@ func buildExpectedCertData(es esv1.Elasticsearch, numRemoteCAs int) map[string]e
 		},
 	}
 
+	httpDNSNames := []string{
+		httpCommonName,
+		es.Name + "-es-http",
+		es.Name + "-es-http.test-ns.svc",
+		es.Name + "-es-http.test-ns",
+		es.Name + "-es-internal-http.test-ns.svc",
+		es.Name + "-es-internal-http.test-ns",
+	}
+	// the Pods of each nodeSet are covered by a wildcard on the headless service of the nodeSet
+	for _, nodeSet := range es.Spec.NodeSets {
+		httpDNSNames = append(httpDNSNames, "*."+esv1.StatefulSet(es.Name, nodeSet.Name)+".test-ns.svc")
+	}
+
 	transportCACommonName := es.Name + "-transport"
 	transportIssuer := pkix.Name{
 		OrganizationalUnit: []string{es.Name},
@@ -484,17 +546,10 @@ func buildExpectedCertData(es esv1.Elasticsearch, numRemoteCAs int) map[string]e
 		certificates.InternalCertsSecretName(esv1.ESNamer, es.Name): {
 			certificates.CertFileName: {
 				{
-					issuer:  httpCAIssuer,
-					subject: httpSubject,
-					isCA:    false,
-					dnsNames: []string{
-						httpCommonName,
-						es.Name + "-es-http",
-						es.Name + "-es-http.test-ns.svc",
-						es.Name + "-es-http.test-ns",
-						es.Name + "-es-internal-http.test-ns.svc",
-						es.Name + "-es-internal-http.test-ns",
-					},
+					issuer:   httpCAIssuer,
+					subject:  httpSubject,
+					isCA:     false,
+					dnsNames: httpDNSNames,
 				},
 				{
 					issuer:   httpCAIssuer,
@@ -516,17 +571,10 @@ func buildExpectedCertData(es esv1.Elasticsearch, numRemoteCAs int) map[string]e
 		certificates.PublicCertsSecretName(esv1.ESNamer, es.Name): {
 			certificates.CertFileName: {
 				{
-					issuer:  httpCAIssuer,
-					subject: httpSubject,
-					isCA:    false,
-					dnsNames: []string{
-						httpCommonName,
-						es.Name + "-es-http",
-						es.Name + "-es-http.test-ns.svc",
-						es.Name + "-es-http.test-ns",
-						es.Name + "-es-internal-http.test-ns.svc",
-						es.Name + "-es-internal-http.test-ns",
-					},
+					issuer:   httpCAIssuer,
+					subject:  httpSubject,
+					isCA:     false,
+					dnsNames: httpDNSNames,
 				},
 				{
 					issuer:   httpCAIssuer,
@@ -578,6 +626,20 @@ func buildExpectedCertData(es esv1.Elasticsearch, numRemoteCAs int) map[string]e
 				},
 			},
 		},
+	}
+
+	// transport certs of each nodeSet: only the CA as long as the nodeSet has no Pod
+	for _, nodeSet := range es.Spec.NodeSets {
+		cd[esv1.StatefulSetTransportCertificatesSecret(esv1.StatefulSet(es.Name, nodeSet.Name))] = expectedCertData{
+			certificates.CAFileName: {
+				{
+					issuer:   transportIssuer,
+					subject:  transportIssuer,
+					isCA:     true,
+					dnsNames: nil,
+				},
+			},
+		}
 	}
 
 	if numRemoteCAs > 0 {
@@ -729,11 +791,8 @@ func mustBuildExpectedConfigMaps(t *testing.T, es *esv1.Elasticsearch, resourceV
 	preStopScript, err := nodespec.RenderPreStopHookScript(services.InternalServiceURL(*es))
 	require.NoError(t, err, "error rendering preStop script")
 
-	host := ""
-	if esServer != nil {
-		address := strings.Split(esServer.Listener.Addr().String(), ":") // Addr is ip:port
-		host = address[0] + ":9300"
-	}
+	// default seed host mode: the only seed host is the DNS name of the master discovery service
+	host := fmt.Sprintf("%s.%s.svc:9300", esv1.MasterDiscoveryService(es.Name), es.Namespace)
 
 	return map[string]corev1.ConfigMap{
 		esv1.ScriptsConfigMap(es.Name): {
@@ -890,6 +949,8 @@ func newService(es *esv1.Elasticsearch, st serviceType, resourceVersion string) 
 	switch st {
 	case transport:
 		service = *services.NewTransportService(*es, md)
+	case masterDiscovery:
+		service = *services.NewMasterDiscoveryService(*es, md)
 	case external:
 		service = *services.NewExternalService(*es, md)
 	case internal:
