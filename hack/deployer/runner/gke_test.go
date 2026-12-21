@@ -793,3 +793,50 @@ overrides:
 	plan = configureGKELocalSSD(plan)
 	require.Equal(t, gkeLocalDiskSetupCommand, plan.DiskSetup)
 }
+
+func Test_needsGCPAuth(t *testing.T) {
+	const project = "my-project"
+	tests := []struct {
+		name             string
+		asServiceAccount bool
+		activeAccounts   []string
+		want             bool
+	}{
+		{
+			name:           "user plan with service account of the configured project",
+			activeAccounts: []string{"ci@my-project.iam.gserviceaccount.com"},
+			want:           true,
+		},
+		{
+			name:           "user plan with personal account",
+			activeAccounts: []string{"user@example.com"},
+			want:           true,
+		},
+		{
+			name: "user plan with no active account",
+			want: true,
+		},
+		{
+			name:             "service account plan already authenticated in the configured project",
+			asServiceAccount: true,
+			activeAccounts:   []string{"ci@my-project.iam.gserviceaccount.com"},
+			want:             false,
+		},
+		{
+			name:             "service account plan authenticated in another project",
+			asServiceAccount: true,
+			activeAccounts:   []string{"ci@other.iam.gserviceaccount.com"},
+			want:             true,
+		},
+		{
+			name:             "service account plan with no active account",
+			asServiceAccount: true,
+			want:             true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, needsGCPAuth(tt.asServiceAccount, tt.activeAccounts, project))
+		})
+	}
+}
