@@ -11,6 +11,9 @@ GO_MOUNT_PATH          ?= /go/src/github.com/elastic/cloud-on-k8s
 export VAULT_ROOT_PATH = secret/ci/elastic-cloud-on-k8s
 # volume used to share files between CI container and containers launched by deployer
 ECK_CI_VOLUME          := eck-ci-home-$(shell date '+%N')
+# directory containing Buildkite GCP WIF credentials, exported by .buildkite/scripts/test/auth-gcp-wif.sh
+GCP_WIF_DIR            ?=
+GCP_WIF_DOCKER_ARGS    := $(if $(GCP_WIF_DIR),-v "$(GCP_WIF_DIR):$(GCP_WIF_DIR):ro" -e GOOGLE_APPLICATION_CREDENTIALS)
 
 # runs $TARGET in context of CI container and dev makefile
 ci:
@@ -26,6 +29,7 @@ ci-internal:
 		-v /var/run/docker.sock:/var/run/docker.sock \
 		-v $(ECK_CI_VOLUME):/root/ \
 		-v $(ROOT_DIR):$(GO_MOUNT_PATH) \
+		$(GCP_WIF_DOCKER_ARGS) \
 		-e CI -e SHARED_VOLUME_NAME=$(ECK_CI_VOLUME) -e ENABLE_FIPS -e BUILD_LICENSE_PUBKEY \
 		-e VAULT_ADDR -e VAULT_TOKEN -e VAULT_ROLE_ID -e VAULT_SECRET_ID -e VAULT_ROOT_PATH \
 		-w $(GO_MOUNT_PATH) \
