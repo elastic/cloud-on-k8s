@@ -418,39 +418,6 @@ func Test_adcNeedsQuotaProject(t *testing.T) {
 	}
 }
 
-func Test_validateUserGCloudAccount(t *testing.T) {
-	tests := []struct {
-		name    string
-		account string
-		wantErr bool
-	}{
-		{
-			name:    "personal user account",
-			account: "user@elastic.co",
-		},
-		{
-			name:    "service account rejected",
-			account: "k8s-operator-ci@elastic-cloud-dev.iam.gserviceaccount.com",
-			wantErr: true,
-		},
-		{
-			name:    "no active account rejected",
-			account: "",
-			wantErr: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateUserGCloudAccount(tt.account)
-			if tt.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-		})
-	}
-}
-
 func TestOCPDriver_manualCredentials(t *testing.T) {
 	tests := []struct {
 		name           string

@@ -6,6 +6,7 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -48,7 +49,8 @@ func externalAccountCredsFile() (string, error) {
 }
 
 // authToGCP authenticates the deployer to the Google Cloud Platform using Workload Identity Federation
-// (when asServiceAccount is true) or as an interactive user.
+// (when asServiceAccount is true) or as an interactive user. In user mode the active gcloud account
+// must be a personal account, so that GCP audit logs attribute actions to the developer.
 //
 //nolint:unparam
 func authToGCP(
@@ -64,15 +66,42 @@ func authToGCP(
 	if err != nil {
 		return err
 	}
-	if len(accounts) > 0 {
-		return nil
+	if len(strings.TrimSpace(accounts)) == 0 {
+		if err := exec.NewCommand(fmt.Sprintf("gcloud config set project %s", gCloudProject)).Run(); err != nil {
+			return err
+		}
+		if err := exec.NewCommand("gcloud auth login").Run(); err != nil {
+			return err
+		}
 	}
 
-	if err := exec.NewCommand(fmt.Sprintf("gcloud config set project %s", gCloudProject)).Run(); err != nil {
+	return validateActiveUserGCloudAccount()
+}
+
+func validateActiveUserGCloudAccount() error {
+	activeAccount, err := exec.NewCommand(`gcloud auth list --filter=status:ACTIVE "--format=value(account)"`).StdoutOnly().WithoutStreaming().Output()
+	if err != nil {
 		return err
 	}
+	return validateUserGCloudAccount(strings.TrimSpace(activeAccount))
+}
 
-	return exec.NewCommand("gcloud auth login").Run()
+func validateUserGCloudAccount(account string) error {
+	if account == "" {
+		return errors.New(
+			"no active gcloud account, but this plan requires user authentication; " +
+				"select your personal account with `gcloud config set account <your-email>` or run `gcloud auth login`",
+		)
+	}
+	if strings.HasSuffix(account, ".gserviceaccount.com") {
+		return fmt.Errorf(
+			"active gcloud account is service account %q, but this plan requires user authentication; "+
+				"switch to your personal account (`gcloud config set account <your-email>` or `gcloud auth login`) "+
+				"and optionally revoke the service account (`gcloud auth revoke %s`)",
+			account, account,
+		)
+	}
+	return nil
 }
 
 func authToGCPWithWIF(client vault.Client, vaultPath string, configureDocker bool, gCloudProject string) error {
