@@ -14,6 +14,8 @@
 # - For ocp* (Docker-in-Docker steps where buildkite-agent only exists on the host),
 #   writes a 2-hour OIDC token file under /tmp and exports GCP_WIF_DIR so the CI and
 #   deployer-ocp containers see the credentials and token at the exact same path.
+# - In both modes, installs an EXIT trap in the sourcing shell that deletes the credentials
+#   directory when the step finishes (replacing any EXIT trap set before sourcing).
 #
 # Usage (must be sourced so exported variables persist in the step):
 #   source .buildkite/scripts/test/auth-gcp-wif.sh
@@ -164,6 +166,12 @@ EOF
         rm -rf "$wif_dir"
         return 1
     fi
+
+    # Remove the credentials (and, in file mode, the live OIDC token) when the step shell exits.
+    # The directory must outlive this script because gcloud reads it on demand for the rest of the step.
+    # Note: this replaces any EXIT trap set by the calling step before sourcing this script.
+    # shellcheck disable=SC2064 # expand wif_dir now: it is a function local
+    trap "rm -rf $(printf '%q' "$wif_dir")" EXIT
 
     if [[ "$mode" == "executable" ]]; then
         # Required by gcloud and gke-gcloud-auth-plugin (invoked by kubectl/client-go during
