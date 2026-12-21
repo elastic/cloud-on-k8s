@@ -1413,6 +1413,7 @@ func (d *OCPDriver) Cleanup(prefix string, olderThan time.Duration) error {
 	// double dash ("--") present in their names.
 	infraIDRE := buildInfraIDRegexp(prefix)
 	var deleted, failed, skipped int
+	var errs error
 	for _, infraID := range infraIDSlice {
 		matches := infraIDRE.FindStringSubmatch(infraID)
 		if len(matches) < 2 {
@@ -1429,13 +1430,14 @@ func (d *OCPDriver) Cleanup(prefix string, olderThan time.Duration) error {
 		d.runtimeState.CleanupOrphanedCCOCTL = false
 		if err != nil {
 			log.Printf("while deleting cluster %s (infra ID %s): %v", clusterName, infraID, err)
+			errs = errors.Join(errs, fmt.Errorf("delete cluster %s (infra ID %s): %w", clusterName, infraID, err))
 			failed++
 			continue
 		}
 		deleted++
 	}
 	log.Printf("Cleanup complete: %d deleted, %d failed, %d skipped", deleted, failed, skipped)
-	return nil
+	return errs
 }
 
 // listInfraIDsFromInstances returns infra IDs extracted from running GCP instances
