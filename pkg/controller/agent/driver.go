@@ -138,6 +138,9 @@ func internalReconcile(params Params) (*reconciler.Results, agentv1alpha1.AgentS
 			return results.WithResults(caResults), params.Status
 		}
 		_, _ = configHash.Write(fleetCerts.Data[certificates.CertFileName])
+	} else {
+		// the certificates are not reconciled (anymore): stop watching the custom certificate and the additional CAs
+		certificates.RemoveHTTPCertWatches(params.Watches, Namer, k8s.ExtractNamespacedName(&params.Agent))
 	}
 
 	// Reconcile operator client certificate and trust bundle for Fleet Server client authentication.
