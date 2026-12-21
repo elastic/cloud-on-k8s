@@ -114,8 +114,6 @@ END
 main() {
     echo "# -- gen-drivah-config BUILD_FLAVORS=$BUILD_FLAVORS TRIGGER=${TRIGGER:-}"
 
-    echo "# -- temporary verify git ls-remote works on buildkite : $(highest_released_version)"
-
     # disable SNAPSHOT for tags
     tag_pattern="^[0-9]+\.[0-9]+\.[0-9]+"
     if [[ "$IMAGE_TAG"  =~ $tag_pattern ]]; then
