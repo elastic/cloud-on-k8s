@@ -91,7 +91,7 @@ spec:
                       the update strategy for a DaemonSet.
                     properties:
                       rollingUpdate:
-                        description: Rolling update config params. Present only if
+                        description: rollingUpdate config params. Present only if
                           type = "RollingUpdate".
                         properties:
                           maxSurge:
@@ -99,8 +99,8 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              The maximum number of nodes with an existing available DaemonSet pod that
-                              can have an updated DaemonSet pod during during an update.
+                              maxSurge is the maximum number of nodes with an existing available DaemonSet pod that
+                              can have an updated DaemonSet pod during an update.
                               Value can be an absolute number (ex: 5) or a percentage of desired pods (ex: 10%).
                               This can not be 0 if MaxUnavailable is 0.
                               Absolute number is calculated from percentage by rounding up to a minimum of 1.
@@ -123,9 +123,9 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              The maximum number of DaemonSet pods that can be unavailable during the
-                              update. Value can be an absolute number (ex: 5) or a percentage of total
-                              number of DaemonSet pods at the start of the update (ex: 10%). Absolute
+                              maxUnavailable is the maximum number of DaemonSet pods that can be unavailable
+                              during the update. Value can be an absolute number (ex: 5) or a percentage of
+                              total number of DaemonSet pods at the start of the update (ex: 10%). Absolute
                               number is calculated from percentage by rounding up.
                               This cannot be 0 if MaxSurge is 0
                               Default value is 1.
@@ -140,7 +140,7 @@ spec:
                             x-kubernetes-int-or-string: true
                         type: object
                       type:
-                        description: Type of daemon set update. Can be "RollingUpdate"
+                        description: type of daemon set update. Can be "RollingUpdate"
                           or "OnDelete". Default is RollingUpdate.
                         type: string
                     type: object
@@ -163,17 +163,15 @@ spec:
                       pods with new ones.
                     properties:
                       rollingUpdate:
-                        description: |-
-                          Rolling update config params. Present only if DeploymentStrategyType =
-                          RollingUpdate.
+                        description: rollingUpdate config params. Present only if
+                          type = RollingUpdate.
                         properties:
                           maxSurge:
                             anyOf:
                             - type: integer
                             - type: string
                             description: |-
-                              The maximum number of pods that can be scheduled above the desired number of
-                              pods.
+                              maxSurge is the maximum number of pods that can be scheduled above the desired number of pods.
                               Value can be an absolute number (ex: 5) or a percentage of desired pods (ex: 10%).
                               This can not be 0 if MaxUnavailable is 0.
                               Absolute number is calculated from percentage by rounding up.
@@ -189,7 +187,7 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              The maximum number of pods that can be unavailable during the update.
+                              maxUnavailable is the maximum number of pods that can be unavailable during the update.
                               Value can be an absolute number (ex: 5) or a percentage of desired pods (ex: 10%).
                               Absolute number is calculated from percentage by rounding down.
                               This can not be 0 if MaxSurge is 0.
@@ -202,7 +200,7 @@ spec:
                             x-kubernetes-int-or-string: true
                         type: object
                       type:
-                        description: Type of deployment. Can be "Recreate" or "RollingUpdate".
+                        description: type of deployment. Can be "Recreate" or "RollingUpdate".
                           Default is RollingUpdate.
                         type: string
                     type: object
@@ -376,7 +374,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -453,7 +451,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -462,7 +460,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -487,7 +485,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -511,17 +509,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -531,7 +530,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -539,7 +538,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -557,7 +556,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -565,7 +564,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -577,14 +576,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -592,7 +591,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -624,7 +623,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -634,7 +633,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -659,7 +658,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -994,7 +993,7 @@ spec:
                           type: string
                         metadata:
                           description: |-
-                            Standard object's metadata.
+                            metadata is the standard object metadata.
                             More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
                           properties:
                             annotations:
@@ -1040,16 +1039,16 @@ spec:
                               properties:
                                 apiGroup:
                                   description: |-
-                                    APIGroup is the group for the resource being referenced.
+                                    apiGroup is the group for the resource being referenced.
                                     If APIGroup is not specified, the specified Kind must be in the core API group.
                                     For any other third-party types, APIGroup is required.
                                   type: string
                                 kind:
-                                  description: Kind is the type of resource being
+                                  description: kind is the type of resource being
                                     referenced
                                   type: string
                                 name:
-                                  description: Name is the name of resource being
+                                  description: name is the name of resource being
                                     referenced
                                   type: string
                               required:
@@ -1084,21 +1083,21 @@ spec:
                               properties:
                                 apiGroup:
                                   description: |-
-                                    APIGroup is the group for the resource being referenced.
+                                    apiGroup is the group for the resource being referenced.
                                     If APIGroup is not specified, the specified Kind must be in the core API group.
                                     For any other third-party types, APIGroup is required.
                                   type: string
                                 kind:
-                                  description: Kind is the type of resource being
+                                  description: kind is the type of resource being
                                     referenced
                                   type: string
                                 name:
-                                  description: Name is the name of resource being
+                                  description: name is the name of resource being
                                     referenced
                                   type: string
                                 namespace:
                                   description: |-
-                                    Namespace is the namespace of resource being referenced
+                                    namespace is the namespace of resource being referenced
                                     Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.
                                     (Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
                                   type: string
@@ -1122,7 +1121,7 @@ spec:
                                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                     x-kubernetes-int-or-string: true
                                   description: |-
-                                    Limits describes the maximum amount of compute resources allowed.
+                                    limits describes the maximum amount of compute resources allowed.
                                     More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                                   type: object
                                 requests:
@@ -1133,7 +1132,7 @@ spec:
                                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                     x-kubernetes-int-or-string: true
                                   description: |-
-                                    Requests describes the minimum amount of compute resources required.
+                                    requests describes the minimum amount of compute resources required.
                                     If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
                                     otherwise to an implementation-defined value. Requests cannot exceed Limits.
                                     More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
@@ -1471,7 +1470,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -1548,7 +1547,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -1557,7 +1556,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -1582,7 +1581,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -1606,17 +1605,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -1626,7 +1626,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -1634,7 +1634,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -1652,7 +1652,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -1660,7 +1660,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -1672,14 +1672,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -1687,7 +1687,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -1719,7 +1719,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -1729,7 +1729,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -1754,7 +1754,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -2203,7 +2203,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -2280,7 +2280,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -2289,7 +2289,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -2314,7 +2314,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -2338,17 +2338,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -2358,7 +2359,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -2366,7 +2367,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -2384,7 +2385,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -2392,7 +2393,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -2404,14 +2405,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -2419,7 +2420,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -2451,7 +2452,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -2461,7 +2462,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -2486,7 +2487,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -3115,7 +3116,7 @@ spec:
                       the update strategy for a DaemonSet.
                     properties:
                       rollingUpdate:
-                        description: Rolling update config params. Present only if
+                        description: rollingUpdate config params. Present only if
                           type = "RollingUpdate".
                         properties:
                           maxSurge:
@@ -3123,8 +3124,8 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              The maximum number of nodes with an existing available DaemonSet pod that
-                              can have an updated DaemonSet pod during during an update.
+                              maxSurge is the maximum number of nodes with an existing available DaemonSet pod that
+                              can have an updated DaemonSet pod during an update.
                               Value can be an absolute number (ex: 5) or a percentage of desired pods (ex: 10%).
                               This can not be 0 if MaxUnavailable is 0.
                               Absolute number is calculated from percentage by rounding up to a minimum of 1.
@@ -3147,9 +3148,9 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              The maximum number of DaemonSet pods that can be unavailable during the
-                              update. Value can be an absolute number (ex: 5) or a percentage of total
-                              number of DaemonSet pods at the start of the update (ex: 10%). Absolute
+                              maxUnavailable is the maximum number of DaemonSet pods that can be unavailable
+                              during the update. Value can be an absolute number (ex: 5) or a percentage of
+                              total number of DaemonSet pods at the start of the update (ex: 10%). Absolute
                               number is calculated from percentage by rounding up.
                               This cannot be 0 if MaxSurge is 0
                               Default value is 1.
@@ -3164,7 +3165,7 @@ spec:
                             x-kubernetes-int-or-string: true
                         type: object
                       type:
-                        description: Type of daemon set update. Can be "RollingUpdate"
+                        description: type of daemon set update. Can be "RollingUpdate"
                           or "OnDelete". Default is RollingUpdate.
                         type: string
                     type: object
@@ -3187,17 +3188,15 @@ spec:
                       pods with new ones.
                     properties:
                       rollingUpdate:
-                        description: |-
-                          Rolling update config params. Present only if DeploymentStrategyType =
-                          RollingUpdate.
+                        description: rollingUpdate config params. Present only if
+                          type = RollingUpdate.
                         properties:
                           maxSurge:
                             anyOf:
                             - type: integer
                             - type: string
                             description: |-
-                              The maximum number of pods that can be scheduled above the desired number of
-                              pods.
+                              maxSurge is the maximum number of pods that can be scheduled above the desired number of pods.
                               Value can be an absolute number (ex: 5) or a percentage of desired pods (ex: 10%).
                               This can not be 0 if MaxUnavailable is 0.
                               Absolute number is calculated from percentage by rounding up.
@@ -3213,7 +3212,7 @@ spec:
                             - type: integer
                             - type: string
                             description: |-
-                              The maximum number of pods that can be unavailable during the update.
+                              maxUnavailable is the maximum number of pods that can be unavailable during the update.
                               Value can be an absolute number (ex: 5) or a percentage of desired pods (ex: 10%).
                               Absolute number is calculated from percentage by rounding down.
                               This can not be 0 if MaxSurge is 0.
@@ -3226,7 +3225,7 @@ spec:
                             x-kubernetes-int-or-string: true
                         type: object
                       type:
-                        description: Type of deployment. Can be "Recreate" or "RollingUpdate".
+                        description: type of deployment. Can be "Recreate" or "RollingUpdate".
                           Default is RollingUpdate.
                         type: string
                     type: object
@@ -3803,7 +3802,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -3880,7 +3879,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -3889,7 +3888,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -3914,7 +3913,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -3938,17 +3937,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -3958,7 +3958,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -3966,7 +3966,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -3984,7 +3984,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -3992,7 +3992,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -4004,14 +4004,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -4019,7 +4019,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -4051,7 +4051,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -4061,7 +4061,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -4086,7 +4086,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -4846,7 +4846,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -4923,7 +4923,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -4932,7 +4932,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -4957,7 +4957,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -4981,17 +4981,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -5001,7 +5002,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -5009,7 +5010,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -5027,7 +5028,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -5035,7 +5036,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -5047,14 +5048,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -5062,7 +5063,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -5094,7 +5095,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -5104,7 +5105,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -5129,7 +5130,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -5472,7 +5473,7 @@ spec:
                             type: string
                           metadata:
                             description: |-
-                              Standard object's metadata.
+                              metadata is the standard object metadata.
                               More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
                             properties:
                               annotations:
@@ -5518,16 +5519,16 @@ spec:
                                 properties:
                                   apiGroup:
                                     description: |-
-                                      APIGroup is the group for the resource being referenced.
+                                      apiGroup is the group for the resource being referenced.
                                       If APIGroup is not specified, the specified Kind must be in the core API group.
                                       For any other third-party types, APIGroup is required.
                                     type: string
                                   kind:
-                                    description: Kind is the type of resource being
+                                    description: kind is the type of resource being
                                       referenced
                                     type: string
                                   name:
-                                    description: Name is the name of resource being
+                                    description: name is the name of resource being
                                       referenced
                                     type: string
                                 required:
@@ -5562,21 +5563,21 @@ spec:
                                 properties:
                                   apiGroup:
                                     description: |-
-                                      APIGroup is the group for the resource being referenced.
+                                      apiGroup is the group for the resource being referenced.
                                       If APIGroup is not specified, the specified Kind must be in the core API group.
                                       For any other third-party types, APIGroup is required.
                                     type: string
                                   kind:
-                                    description: Kind is the type of resource being
+                                    description: kind is the type of resource being
                                       referenced
                                     type: string
                                   name:
-                                    description: Name is the name of resource being
+                                    description: name is the name of resource being
                                       referenced
                                     type: string
                                   namespace:
                                     description: |-
-                                      Namespace is the namespace of resource being referenced
+                                      namespace is the namespace of resource being referenced
                                       Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.
                                       (Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
                                     type: string
@@ -5600,7 +5601,7 @@ spec:
                                       pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                       x-kubernetes-int-or-string: true
                                     description: |-
-                                      Limits describes the maximum amount of compute resources allowed.
+                                      limits describes the maximum amount of compute resources allowed.
                                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                                     type: object
                                   requests:
@@ -5611,7 +5612,7 @@ spec:
                                       pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                       x-kubernetes-int-or-string: true
                                     description: |-
-                                      Requests describes the minimum amount of compute resources required.
+                                      requests describes the minimum amount of compute resources required.
                                       If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
                                       otherwise to an implementation-defined value. Requests cannot exceed Limits.
                                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
@@ -5965,7 +5966,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -6042,7 +6043,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -6051,7 +6052,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -6076,7 +6077,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -6100,17 +6101,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -6120,7 +6122,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -6128,7 +6130,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -6146,7 +6148,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -6154,7 +6156,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -6166,14 +6168,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -6181,7 +6183,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -6213,7 +6215,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -6223,7 +6225,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -6248,7 +6250,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -6469,7 +6471,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -6546,7 +6548,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -6555,7 +6557,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -6580,7 +6582,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -6604,17 +6606,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -6624,7 +6627,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -6632,7 +6635,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -6650,7 +6653,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -6658,7 +6661,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -6670,14 +6673,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -6685,7 +6688,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -6717,7 +6720,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -6727,7 +6730,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -6752,7 +6755,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -7176,7 +7179,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -7253,7 +7256,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -7262,7 +7265,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -7287,7 +7290,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -7311,17 +7314,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -7331,7 +7335,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -7339,7 +7343,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -7357,7 +7361,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -7365,7 +7369,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -7377,14 +7381,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -7392,7 +7396,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -7424,7 +7428,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -7434,7 +7438,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -7459,7 +7463,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -7584,7 +7588,7 @@ spec:
                             type: string
                           metadata:
                             description: |-
-                              Standard object's metadata.
+                              metadata is the standard object metadata.
                               More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
                             properties:
                               annotations:
@@ -7630,16 +7634,16 @@ spec:
                                 properties:
                                   apiGroup:
                                     description: |-
-                                      APIGroup is the group for the resource being referenced.
+                                      apiGroup is the group for the resource being referenced.
                                       If APIGroup is not specified, the specified Kind must be in the core API group.
                                       For any other third-party types, APIGroup is required.
                                     type: string
                                   kind:
-                                    description: Kind is the type of resource being
+                                    description: kind is the type of resource being
                                       referenced
                                     type: string
                                   name:
-                                    description: Name is the name of resource being
+                                    description: name is the name of resource being
                                       referenced
                                     type: string
                                 required:
@@ -7674,21 +7678,21 @@ spec:
                                 properties:
                                   apiGroup:
                                     description: |-
-                                      APIGroup is the group for the resource being referenced.
+                                      apiGroup is the group for the resource being referenced.
                                       If APIGroup is not specified, the specified Kind must be in the core API group.
                                       For any other third-party types, APIGroup is required.
                                     type: string
                                   kind:
-                                    description: Kind is the type of resource being
+                                    description: kind is the type of resource being
                                       referenced
                                     type: string
                                   name:
-                                    description: Name is the name of resource being
+                                    description: name is the name of resource being
                                       referenced
                                     type: string
                                   namespace:
                                     description: |-
-                                      Namespace is the namespace of resource being referenced
+                                      namespace is the namespace of resource being referenced
                                       Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.
                                       (Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
                                     type: string
@@ -7712,7 +7716,7 @@ spec:
                                       pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                       x-kubernetes-int-or-string: true
                                     description: |-
-                                      Limits describes the maximum amount of compute resources allowed.
+                                      limits describes the maximum amount of compute resources allowed.
                                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                                     type: object
                                   requests:
@@ -7723,7 +7727,7 @@ spec:
                                       pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                       x-kubernetes-int-or-string: true
                                     description: |-
-                                      Requests describes the minimum amount of compute resources required.
+                                      requests describes the minimum amount of compute resources required.
                                       If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
                                       otherwise to an implementation-defined value. Requests cannot exceed Limits.
                                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
@@ -8229,7 +8233,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -8306,7 +8310,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -8315,7 +8319,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -8340,7 +8344,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -8364,17 +8368,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -8384,7 +8389,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -8392,7 +8397,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -8410,7 +8415,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -8418,7 +8423,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -8430,14 +8435,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -8445,7 +8450,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -8477,7 +8482,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -8487,7 +8492,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -8512,7 +8517,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -8912,7 +8917,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -8989,7 +8994,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -8998,7 +9003,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -9023,7 +9028,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -9047,17 +9052,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -9067,7 +9073,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -9075,7 +9081,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -9093,7 +9099,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -9101,7 +9107,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -9113,14 +9119,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -9128,7 +9134,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -9160,7 +9166,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -9170,7 +9176,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -9195,7 +9201,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -9667,7 +9673,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -9744,7 +9750,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -9753,7 +9759,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -9778,7 +9784,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -9802,17 +9808,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -9822,7 +9829,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -9830,7 +9837,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -9848,7 +9855,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -9856,7 +9863,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -9868,14 +9875,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -9883,7 +9890,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -9915,7 +9922,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -9925,7 +9932,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -9950,7 +9957,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -10592,7 +10599,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -10669,7 +10676,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -10678,7 +10685,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -10703,7 +10710,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -10727,17 +10734,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -10747,7 +10755,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -10755,7 +10763,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -10773,7 +10781,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -10781,7 +10789,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -10793,14 +10801,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -10808,7 +10816,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -10840,7 +10848,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -10850,7 +10858,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -10875,7 +10883,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
@@ -11471,7 +11479,7 @@ spec:
                               type: string
                             clusterIPs:
                               description: |-
-                                ClusterIPs is a list of IP addresses assigned to this service, and are
+                                clusterIPs is a list of IP addresses assigned to this service, and are
                                 usually assigned randomly.  If an address is specified manually, is
                                 in-range (as per system configuration), and is not in use, it will be
                                 allocated to the service; otherwise creation of the service will fail.
@@ -11548,7 +11556,7 @@ spec:
                               type: integer
                             internalTrafficPolicy:
                               description: |-
-                                InternalTrafficPolicy describes how nodes distribute service traffic they
+                                internalTrafficPolicy describes how nodes distribute service traffic they
                                 receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                                 only want to talk to endpoints of the service on the same node as the pod,
                                 dropping the traffic if there are no local endpoints. The default value,
@@ -11557,7 +11565,7 @@ spec:
                               type: string
                             ipFamilies:
                               description: |-
-                                IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                                ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                                 service. This field is usually assigned automatically based on cluster
                                 configuration and the ipFamilyPolicy field. If this field is specified
                                 manually, the requested family is available in the cluster,
@@ -11582,7 +11590,7 @@ spec:
                               x-kubernetes-list-type: atomic
                             ipFamilyPolicy:
                               description: |-
-                                IPFamilyPolicy represents the dual-stack-ness requested or required by
+                                ipFamilyPolicy represents the dual-stack-ness requested or required by
                                 this Service. If there is no value provided, then this field will be set
                                 to SingleStack. Services can be "SingleStack" (a single IP family),
                                 "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -11606,17 +11614,18 @@ spec:
                               type: string
                             loadBalancerIP:
                               description: |-
-                                Only applies to Service Type: LoadBalancer.
+                                loadBalancerIP only applies to Service Type: LoadBalancer.
                                 This feature depends on whether the underlying cloud-provider supports specifying
                                 the loadBalancerIP when a load balancer is created.
                                 This field will be ignored if the cloud-provider does not support the feature.
+
                                 Deprecated: This field was under-specified and its meaning varies across implementations.
                                 Using it is non-portable and it may not support dual-stack.
                                 Users are encouraged to use implementation-specific annotations when available.
                               type: string
                             loadBalancerSourceRanges:
                               description: |-
-                                If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                                loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                                 load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                                 cloud-provider does not support the feature."
                                 More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -11626,7 +11635,7 @@ spec:
                               x-kubernetes-list-type: atomic
                             ports:
                               description: |-
-                                The list of ports that are exposed by this service.
+                                ports is the list of ports that are exposed by this service.
                                 More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                               items:
                                 description: ServicePort contains information on service's
@@ -11634,7 +11643,7 @@ spec:
                                 properties:
                                   appProtocol:
                                     description: |-
-                                      The application protocol for this port.
+                                      appProtocol is the application protocol for this port.
                                       This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                       This field follows standard Kubernetes label syntax.
                                       Valid values are either:
@@ -11652,7 +11661,7 @@ spec:
                                     type: string
                                   name:
                                     description: |-
-                                      The name of this port within the service. This must be a DNS_LABEL.
+                                      name is the name of this port within the service. This must be a DNS_LABEL.
                                       All ports within a ServiceSpec must have unique names. When considering
                                       the endpoints for a Service, this must match the 'name' field in the
                                       EndpointPort.
@@ -11660,7 +11669,7 @@ spec:
                                     type: string
                                   nodePort:
                                     description: |-
-                                      The port on each node on which this service is exposed when type is
+                                      nodePort is the port on each node on which this service is exposed when type is
                                       NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                       specified, in-range, and not in use it will be used, otherwise the
                                       operation will fail.  If not specified, a port will be allocated if this
@@ -11672,14 +11681,14 @@ spec:
                                     format: int32
                                     type: integer
                                   port:
-                                    description: The port that will be exposed by
-                                      this service.
+                                    description: port is the port that will be exposed
+                                      by this service.
                                     format: int32
                                     type: integer
                                   protocol:
                                     default: TCP
                                     description: |-
-                                      The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                      protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                       Default is TCP.
                                     type: string
                                   targetPort:
@@ -11687,7 +11696,7 @@ spec:
                                     - type: integer
                                     - type: string
                                     description: |-
-                                      Number or name of the port to access on the pods targeted by the service.
+                                      targetPort is the number or name of the port to access on the pods targeted by the service.
                                       Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                       If this is a string, it will be looked up as a named port in the
                                       target Pod's container ports. If this is not specified, the value
@@ -11719,7 +11728,7 @@ spec:
                               additionalProperties:
                                 type: string
                               description: |-
-                                Route service traffic to pods with label keys and values matching this
+                                selector routes service traffic to pods with label keys and values matching this
                                 selector. If empty or not present, the service is assumed to have an
                                 external process managing its endpoints, which Kubernetes will not
                                 modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -11729,7 +11738,7 @@ spec:
                               x-kubernetes-map-type: atomic
                             sessionAffinity:
                               description: |-
-                                Supports "ClientIP" and "None". Used to maintain session affinity.
+                                sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                                 Enable client IP based session affinity.
                                 Must be ClientIP or None.
                                 Defaults to None.
@@ -11754,7 +11763,7 @@ spec:
                               type: object
                             trafficDistribution:
                               description: |-
-                                TrafficDistribution offers a way to express preferences for how traffic
+                                trafficDistribution offers a way to express preferences for how traffic
                                 is distributed to Service endpoints. Implementations can use this field
                                 as a hint, but are not required to guarantee strict adherence. If the
                                 field is not set, the implementation will apply its default routing
@@ -11844,7 +11853,7 @@ spec:
                   type is "RollingUpdate".
                 properties:
                   rollingUpdate:
-                    description: RollingUpdate is used to communicate parameters when
+                    description: rollingUpdate is used to communicate parameters when
                       Type is RollingUpdateStatefulSetStrategyType.
                     properties:
                       maxUnavailable:
@@ -11852,17 +11861,19 @@ spec:
                         - type: integer
                         - type: string
                         description: |-
-                          The maximum number of pods that can be unavailable during the update.
-                          Value can be an absolute number (ex: 5) or a percentage of desired pods (ex: 10%).
-                          Absolute number is calculated from percentage by rounding up. This can not be 0.
-                          Defaults to 1. This field is beta-level and is enabled by default. The field applies to all pods in the range 0 to
-                          Replicas-1. That means if there is any unavailable pod in the range 0 to Replicas-1, it
-                          will be counted towards MaxUnavailable.
+                          maxUnavailable is the maximum number of pods that can be unavailable during the update.
+                          Value can be an absolute number (ex: 5) or a percentage of pods in the update range (ex: 10%).
+                          Absolute number is calculated from percentage by rounding down. This can not be 0.
+                          Defaults to 1. This field is beta-level and is enabled by default.
+                          The field applies only to pods in the update range (ordinals greater than or equal to
+                          Partition, up to Replicas-1). Unavailable pods below Partition are not counted towards
+                          MaxUnavailable. When MaxUnavailable is a percentage, it is calculated from the number of
+                          pods in that update range (Replicas - Partition), not from all replicas.
                           This setting might not be effective for the OrderedReady podManagementPolicy. That policy ensures pods are created and become ready one at a time.
                         x-kubernetes-int-or-string: true
                       partition:
                         description: |-
-                          Partition indicates the ordinal at which the StatefulSet should be partitioned
+                          partition indicates the ordinal at which the StatefulSet should be partitioned
                           for updates. During a rolling update, all pods from ordinal Replicas-1 to
                           Partition are updated. All pods from ordinal Partition-1 to 0 remain untouched.
                           This is helpful in being able to do a canary based deployment. The default value is 0.
@@ -11871,7 +11882,7 @@ spec:
                     type: object
                   type:
                     description: |-
-                      Type indicates the type of the StatefulSetUpdateStrategy.
+                      type indicates the type of the StatefulSetUpdateStrategy.
                       Default is RollingUpdate.
                     type: string
                 type: object
@@ -11904,7 +11915,7 @@ spec:
                       type: string
                     metadata:
                       description: |-
-                        Standard object's metadata.
+                        metadata is the standard object metadata.
                         More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
                       properties:
                         annotations:
@@ -11950,15 +11961,15 @@ spec:
                           properties:
                             apiGroup:
                               description: |-
-                                APIGroup is the group for the resource being referenced.
+                                apiGroup is the group for the resource being referenced.
                                 If APIGroup is not specified, the specified Kind must be in the core API group.
                                 For any other third-party types, APIGroup is required.
                               type: string
                             kind:
-                              description: Kind is the type of resource being referenced
+                              description: kind is the type of resource being referenced
                               type: string
                             name:
-                              description: Name is the name of resource being referenced
+                              description: name is the name of resource being referenced
                               type: string
                           required:
                           - kind
@@ -11992,19 +12003,19 @@ spec:
                           properties:
                             apiGroup:
                               description: |-
-                                APIGroup is the group for the resource being referenced.
+                                apiGroup is the group for the resource being referenced.
                                 If APIGroup is not specified, the specified Kind must be in the core API group.
                                 For any other third-party types, APIGroup is required.
                               type: string
                             kind:
-                              description: Kind is the type of resource being referenced
+                              description: kind is the type of resource being referenced
                               type: string
                             name:
-                              description: Name is the name of resource being referenced
+                              description: name is the name of resource being referenced
                               type: string
                             namespace:
                               description: |-
-                                Namespace is the namespace of resource being referenced
+                                namespace is the namespace of resource being referenced
                                 Note that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.
                                 (Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.
                               type: string
@@ -12028,7 +12039,7 @@ spec:
                                 pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                 x-kubernetes-int-or-string: true
                               description: |-
-                                Limits describes the maximum amount of compute resources allowed.
+                                limits describes the maximum amount of compute resources allowed.
                                 More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                               type: object
                             requests:
@@ -12039,7 +12050,7 @@ spec:
                                 pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                 x-kubernetes-int-or-string: true
                               description: |-
-                                Requests describes the minimum amount of compute resources required.
+                                requests describes the minimum amount of compute resources required.
                                 If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
                                 otherwise to an implementation-defined value. Requests cannot exceed Limits.
                                 More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
@@ -12246,13 +12257,13 @@ spec:
                                 type: string
                               status:
                                 description: |-
-                                  Status is the status of the condition.
+                                  status is the status of the condition.
                                   Can be True, False, Unknown.
                                   More info: https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/persistent-volume-claim-v1/#:~:text=state%20of%20pvc-,conditions.status,-(string)%2C%20required
                                 type: string
                               type:
                                 description: |-
-                                  Type is the type of the condition.
+                                  type is the type of the condition.
                                   More info: https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/persistent-volume-claim-v1/#:~:text=set%20to%20%27ResizeStarted%27.-,PersistentVolumeClaimCondition,-contains%20details%20about
                                 type: string
                             required:
@@ -12272,15 +12283,19 @@ spec:
                           description: |-
                             healthStatus contains the latest controller-reported health information
                             for the volume bound to this claim.
+                            This is an alpha field and requires enabling the CSIVolumeHealth feature gate.
                           properties:
                             healthConditions:
                               description: |-
-                                conditions is the set of adverse conditions reported by
-                                the CSI controller plugin. An empty list means no adverse condition.
-                                At most 16 conditions may be reported.
+                                healthConditions is the set of health conditions reported by
+                                a CSI plugin. At most 16 conditions may be reported.
+                                An empty list means the CSI driver either does not support volume health
+                                or has not reported it yet. If the driver supports volume health and the
+                                volume is healthy, a Healthy condition is reported.
                               items:
-                                description: VolumeHealthCondition represents an adverse
-                                  health condition reported for a volume.
+                                description: |-
+                                  VolumeHealthCondition represents a health condition reported for a volume.
+                                  Both pod and PVC reuse this type to report volume health in their status fields.
                                 properties:
                                   message:
                                     description: |-
@@ -12297,14 +12312,27 @@ spec:
                                   status:
                                     description: |-
                                       status is the machine-parseable health category.
-                                      Possible values:
+                                      Possible values are:
+                                      - "Unknown": the driver reported an unknown health status, or a status Kubernetes does not recognize. The volume must not be considered healthy.
                                       - "Inaccessible": the volume cannot be accessed.
                                       - "DataLoss": data loss has been detected on the volume.
                                       - "Degraded": the volume is functioning with reduced capability.
+                                      - "Healthy": the volume is healthy.
+
+                                      This field allows additional enum values to be added to VolumeHealthStatusType via CSI spec change.
+                                      A future version of a CSI driver may emit health conditions that Kubernetes components are not aware of.
+
+                                      A writer which does not know how to handle incoming new VolumeHealthStatusType may classify the status
+                                      as unknown.
+
+                                      A reader which does not know how to handle new VolumeHealthStatusType MUST only use it for health reporting
+                                      purposes.
                                     enum:
                                     - DataLoss
                                     - Degraded
+                                    - Healthy
                                     - Inaccessible
+                                    - Unknown
                                     minLength: 1
                                     type: string
                                 required:
@@ -12318,8 +12346,9 @@ spec:
                               - reason
                               x-kubernetes-list-type: map
                             lastTransitionTime:
-                              description: lastTransitionTime is when the current
-                                set of conditions first appeared.
+                              description: |-
+                                lastTransitionTime is when the current set of (status, reason) pairs first appeared.
+                                lastTransitionTime remains unchanged when only message associated with healthConditions change.
                               format: date-time
                               type: string
                           type: object
@@ -12347,8 +12376,6 @@ spec:
                                 name of the VolumeAttributesClass the PVC currently
                                 being reconciled
                               type: string
-                          required:
-                          - status
                           type: object
                         phase:
                           description: phase represents the current phase of PersistentVolumeClaim.
@@ -12574,7 +12601,7 @@ spec:
                             type: string
                           clusterIPs:
                             description: |-
-                              ClusterIPs is a list of IP addresses assigned to this service, and are
+                              clusterIPs is a list of IP addresses assigned to this service, and are
                               usually assigned randomly.  If an address is specified manually, is
                               in-range (as per system configuration), and is not in use, it will be
                               allocated to the service; otherwise creation of the service will fail.
@@ -12651,7 +12678,7 @@ spec:
                             type: integer
                           internalTrafficPolicy:
                             description: |-
-                              InternalTrafficPolicy describes how nodes distribute service traffic they
+                              internalTrafficPolicy describes how nodes distribute service traffic they
                               receive on the ClusterIP. If set to "Local", the proxy will assume that pods
                               only want to talk to endpoints of the service on the same node as the pod,
                               dropping the traffic if there are no local endpoints. The default value,
@@ -12660,7 +12687,7 @@ spec:
                             type: string
                           ipFamilies:
                             description: |-
-                              IPFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
+                              ipFamilies is a list of IP families (e.g. IPv4, IPv6) assigned to this
                               service. This field is usually assigned automatically based on cluster
                               configuration and the ipFamilyPolicy field. If this field is specified
                               manually, the requested family is available in the cluster,
@@ -12685,7 +12712,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ipFamilyPolicy:
                             description: |-
-                              IPFamilyPolicy represents the dual-stack-ness requested or required by
+                              ipFamilyPolicy represents the dual-stack-ness requested or required by
                               this Service. If there is no value provided, then this field will be set
                               to SingleStack. Services can be "SingleStack" (a single IP family),
                               "PreferDualStack" (two IP families on dual-stack configured clusters or
@@ -12709,17 +12736,18 @@ spec:
                             type: string
                           loadBalancerIP:
                             description: |-
-                              Only applies to Service Type: LoadBalancer.
+                              loadBalancerIP only applies to Service Type: LoadBalancer.
                               This feature depends on whether the underlying cloud-provider supports specifying
                               the loadBalancerIP when a load balancer is created.
                               This field will be ignored if the cloud-provider does not support the feature.
+
                               Deprecated: This field was under-specified and its meaning varies across implementations.
                               Using it is non-portable and it may not support dual-stack.
                               Users are encouraged to use implementation-specific annotations when available.
                             type: string
                           loadBalancerSourceRanges:
                             description: |-
-                              If specified and supported by the platform, this will restrict traffic through the cloud-provider
+                              loadBalancerSourceRanges If specified and supported by the platform, this will restrict traffic through the cloud-provider
                               load-balancer will be restricted to the specified client IPs. This field will be ignored if the
                               cloud-provider does not support the feature."
                               More info: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
@@ -12729,7 +12757,7 @@ spec:
                             x-kubernetes-list-type: atomic
                           ports:
                             description: |-
-                              The list of ports that are exposed by this service.
+                              ports is the list of ports that are exposed by this service.
                               More info: https://kubernetes.io/docs/concepts/services-networking/service/#virtual-ips-and-service-proxies
                             items:
                               description: ServicePort contains information on service's
@@ -12737,7 +12765,7 @@ spec:
                               properties:
                                 appProtocol:
                                   description: |-
-                                    The application protocol for this port.
+                                    appProtocol is the application protocol for this port.
                                     This is used as a hint for implementations to offer richer behavior for protocols that they understand.
                                     This field follows standard Kubernetes label syntax.
                                     Valid values are either:
@@ -12755,7 +12783,7 @@ spec:
                                   type: string
                                 name:
                                   description: |-
-                                    The name of this port within the service. This must be a DNS_LABEL.
+                                    name is the name of this port within the service. This must be a DNS_LABEL.
                                     All ports within a ServiceSpec must have unique names. When considering
                                     the endpoints for a Service, this must match the 'name' field in the
                                     EndpointPort.
@@ -12763,7 +12791,7 @@ spec:
                                   type: string
                                 nodePort:
                                   description: |-
-                                    The port on each node on which this service is exposed when type is
+                                    nodePort is the port on each node on which this service is exposed when type is
                                     NodePort or LoadBalancer.  Usually assigned by the system. If a value is
                                     specified, in-range, and not in use it will be used, otherwise the
                                     operation will fail.  If not specified, a port will be allocated if this
@@ -12775,14 +12803,14 @@ spec:
                                   format: int32
                                   type: integer
                                 port:
-                                  description: The port that will be exposed by this
-                                    service.
+                                  description: port is the port that will be exposed
+                                    by this service.
                                   format: int32
                                   type: integer
                                 protocol:
                                   default: TCP
                                   description: |-
-                                    The IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
+                                    protocol is the IP protocol for this port. Supports "TCP", "UDP", and "SCTP".
                                     Default is TCP.
                                   type: string
                                 targetPort:
@@ -12790,7 +12818,7 @@ spec:
                                   - type: integer
                                   - type: string
                                   description: |-
-                                    Number or name of the port to access on the pods targeted by the service.
+                                    targetPort is the number or name of the port to access on the pods targeted by the service.
                                     Number must be in the range 1 to 65535. Name must be an IANA_SVC_NAME.
                                     If this is a string, it will be looked up as a named port in the
                                     target Pod's container ports. If this is not specified, the value
@@ -12822,7 +12850,7 @@ spec:
                             additionalProperties:
                               type: string
                             description: |-
-                              Route service traffic to pods with label keys and values matching this
+                              selector routes service traffic to pods with label keys and values matching this
                               selector. If empty or not present, the service is assumed to have an
                               external process managing its endpoints, which Kubernetes will not
                               modify. Only applies to types ClusterIP, NodePort, and LoadBalancer.
@@ -12832,7 +12860,7 @@ spec:
                             x-kubernetes-map-type: atomic
                           sessionAffinity:
                             description: |-
-                              Supports "ClientIP" and "None". Used to maintain session affinity.
+                              sessionAffinity supports "ClientIP" and "None". Used to maintain session affinity.
                               Enable client IP based session affinity.
                               Must be ClientIP or None.
                               Defaults to None.
@@ -12857,7 +12885,7 @@ spec:
                             type: object
                           trafficDistribution:
                             description: |-
-                              TrafficDistribution offers a way to express preferences for how traffic
+                              trafficDistribution offers a way to express preferences for how traffic
                               is distributed to Service endpoints. Implementations can use this field
                               as a hint, but are not required to guarantee strict adherence. If the
                               field is not set, the implementation will apply its default routing
