@@ -38,7 +38,7 @@
     E2E_PROVIDER: gke
     CONTAINER_SUFFIX: "-wolfi"
   mixed:
-    - E2E_STACK_VERSION: "8.19.26"
+    - E2E_STACK_VERSION: "8.19.27"
     - E2E_STACK_VERSION: "9.6.0"
 
 - label: kind
@@ -79,12 +79,12 @@
     E2E_PROVIDER: ocp
   mixed:
     - DEPLOYER_CLIENT_VERSION: "4.22.25"
-      E2E_STACK_VERSION: "9.4.10"
+      E2E_STACK_VERSION: "9.5.9"
     - DEPLOYER_CLIENT_VERSION: "4.22.25"
       E2E_STACK_VERSION: "9.6.0"
 
     # Use the default OCP version from plan
-    - E2E_STACK_VERSION: "9.4.10"
+    - E2E_STACK_VERSION: "9.5.9"
     - E2E_STACK_VERSION: "9.6.0"
 
 # "w" for wolfi: kept short so the truncated cluster names stay unique
