@@ -196,7 +196,7 @@ then
   error_exit "failed to retrieve nodes"
 fi
 
-if ! NODE_ID="$(grep "${POD_NAME}" "${resp_body}" | cut -f 1 -d ' ')"
+if ! NODE_ID="$(awk -v pod="${POD_NAME}" '$2 == pod {print $1; exit}' "${resp_body}")"
 then
   error_exit "failed to extract node id"
 fi
