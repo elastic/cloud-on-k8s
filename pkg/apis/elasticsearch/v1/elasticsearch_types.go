@@ -760,6 +760,11 @@ func (es Elasticsearch) SeedHostModeFromAnnotation() (SeedHostMode, bool) {
 
 // ResolveSeedHostMode returns the seed host mode of the cluster:
 //   - the mode set with the SeedHostsModeAnnotation, if it holds a supported value
+//   - otherwise SeedHostModeIPs, if the operator does not issue the transport certificates (see
+//     TransportTLSOptions.SelfSignedEnabled). The certificates provided by the user may not have the DNS name of the
+//     master discovery service in their SANs: with xpack.security.transport.ssl.verification_mode set to "full",
+//     a node that connects to this seed host would then reject the certificate, and would not join the cluster.
+//     A user whose certificates have this SAN can select the "dns" mode with the annotation.
 //   - otherwise SeedHostModeIPs, if the Pod template of at least one nodeSet may prevent its Pods from resolving the
 //     DNS name of the master discovery service (see PodUsesClusterDNS). All the nodeSets are inspected, not only the
 //     master-eligible ones: all the nodes read the seed hosts to discover the master-eligible nodes.
@@ -774,6 +779,10 @@ func (es Elasticsearch) ResolveSeedHostMode() SeedHostMode {
 func (es Elasticsearch) ResolveSeedHostModeWithReason() (mode SeedHostMode, reason string) {
 	if mode, isSet := es.SeedHostModeFromAnnotation(); isSet {
 		return mode, fmt.Sprintf("set with the annotation %s", SeedHostsModeAnnotation)
+	}
+	if !es.Spec.Transport.TLS.SelfSignedEnabled() {
+		return SeedHostModeIPs, "the transport certificates are not issued by the operator, " +
+			"they may not have the DNS name of the master discovery service in their SANs"
 	}
 	for _, nodeSet := range es.Spec.NodeSets {
 		if !PodUsesClusterDNS(nodeSet.PodTemplate.Spec) {

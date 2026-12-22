@@ -729,10 +729,12 @@ func TestPodUsesClusterDNS(t *testing.T) {
 
 func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
 	hostNetworkNodeSet := NodeSet{Name: "data", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{HostNetwork: true}}}
+	userProvidedCerts := TransportConfig{TLS: TransportTLSOptions{SelfSignedCertificates: &SelfSignedTransportCertificates{Disabled: true}}}
 	tests := []struct {
 		name        string
 		annotations map[string]string
 		nodeSets    []NodeSet
+		transport   TransportConfig
 		wantMode    SeedHostMode
 		wantReason  string
 	}{
@@ -763,6 +765,28 @@ func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
 			wantReason:  "set with the annotation eck.k8s.elastic.co/seed-hosts-mode",
 		},
 		{
+			name:       "user-provided transport certificates: ips",
+			nodeSets:   []NodeSet{{Name: "masters"}},
+			transport:  userProvidedCerts,
+			wantMode:   SeedHostModeIPs,
+			wantReason: "the transport certificates are not issued by the operator, they may not have the DNS name of the master discovery service in their SANs",
+		},
+		{
+			name:        "dns annotation takes precedence over user-provided transport certificates",
+			annotations: map[string]string{SeedHostsModeAnnotation: "dns"},
+			nodeSets:    []NodeSet{{Name: "masters"}},
+			transport:   userProvidedCerts,
+			wantMode:    SeedHostModeDNS,
+			wantReason:  "set with the annotation eck.k8s.elastic.co/seed-hosts-mode",
+		},
+		{
+			name:       "self-signed transport certificates explicitly enabled: default mode",
+			nodeSets:   []NodeSet{{Name: "masters"}},
+			transport:  TransportConfig{TLS: TransportTLSOptions{SelfSignedCertificates: &SelfSignedTransportCertificates{}}},
+			wantMode:   SeedHostModeDNS,
+			wantReason: "default",
+		},
+		{
 			name:        "unsupported annotation value is not reported as set with the annotation",
 			annotations: map[string]string{SeedHostsModeAnnotation: "IPs"},
 			nodeSets:    []NodeSet{{Name: "masters"}},
@@ -774,7 +798,7 @@ func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			es := Elasticsearch{
 				Annotations: tt.annotations,
-				Spec:        ElasticsearchSpec{NodeSets: tt.nodeSets},
+				Spec:        ElasticsearchSpec{NodeSets: tt.nodeSets, Transport: tt.transport},
 			}
 			mode, reason := es.ResolveSeedHostModeWithReason()
 			assert.Equal(t, tt.wantMode, mode)
