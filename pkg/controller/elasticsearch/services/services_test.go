@@ -283,7 +283,7 @@ func TestNewTransportService(t *testing.T) {
 
 func TestNewMasterDiscoveryService(t *testing.T) {
 	want := corev1.Service{
-		Name:      "elasticsearch-test-es-master-discovery",
+		Name:      "elasticsearch-test-master-discovery",
 		Namespace: "test",
 		Labels: map[string]string{
 			label.ClusterNameLabelName: "elasticsearch-test",

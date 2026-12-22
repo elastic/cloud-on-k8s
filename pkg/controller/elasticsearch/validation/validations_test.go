@@ -2077,19 +2077,9 @@ func Test_validSeedHostsMode(t *testing.T) {
 	}{
 		{name: "no annotation: OK"},
 		{
-			name:     "no annotation, a nodeSet has the name of the master discovery service: OK",
-			nodeSets: []esv1.NodeSet{{Name: "master-discovery"}},
-		},
-		{
-			name:        "ips, a nodeSet has the name of the master discovery service: OK",
-			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "ips"},
-			nodeSets:    []esv1.NodeSet{{Name: "master-discovery"}},
-		},
-		{
-			name:        "dns, a nodeSet has the name of the master discovery service: FAIL",
+			name:        "dns, a nodeSet is named as the suffix of the master discovery service: OK",
 			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "dns"},
 			nodeSets:    []esv1.NodeSet{{Name: "masters"}, {Name: "master-discovery"}},
-			wantErr:     "The dns seed hosts mode is not available: the nodeSet master-discovery has the same name as the master discovery service",
 		},
 		{name: "another annotation: OK", annotations: map[string]string{"foo": "bar"}},
 		{name: "dns: OK", annotations: map[string]string{esv1.SeedHostsModeAnnotation: "dns"}},

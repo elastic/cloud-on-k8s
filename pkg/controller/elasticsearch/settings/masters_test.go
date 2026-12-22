@@ -66,7 +66,7 @@ func TestUpdateSeedHostsConfigMap(t *testing.T) {
 	hostNetworkPod := newPodWithIP("node3", "10.0.2.9", false)
 	hostNetworkPod.Spec.HostNetwork = true
 
-	const svcHost = "es1-es-master-discovery.ns1.svc:9300"
+	const svcHost = "es1-master-discovery.ns1.svc:9300"
 	masterPods := []corev1.Pod{
 		newPodWithIP("master1", "10.0.9.2", true),
 		newPodWithIP("master2", "10.0.6.5", true),
@@ -311,7 +311,7 @@ func TestUpdateSeedHostsConfigMap_PodsAnnotation(t *testing.T) {
 		{
 			name:            "Pods are not annotated in the default mode",
 			es:              newES(nil),
-			expectedContent: "es1-es-master-discovery.ns1.svc:9300",
+			expectedContent: "es1-master-discovery.ns1.svc:9300",
 			wantAnnotated:   false,
 		},
 		{
@@ -323,7 +323,7 @@ func TestUpdateSeedHostsConfigMap_PodsAnnotation(t *testing.T) {
 		{
 			name:            "Pods are not annotated in the dns mode",
 			es:              newES(map[string]string{esv1.SeedHostsModeAnnotation: "dns"}),
-			expectedContent: "es1-es-master-discovery.ns1.svc:9300",
+			expectedContent: "es1-master-discovery.ns1.svc:9300",
 			wantAnnotated:   false,
 		},
 	}
@@ -390,14 +390,6 @@ func Test_resolveSeedHostMode(t *testing.T) {
 			pods:        []corev1.Pod{hostNetworkPod},
 			want:        esv1.SeedHostModeIPs,
 			wantReason:  "the Pod es1-es-data-0 may not resolve",
-		},
-		{
-			name:        "a nodeSet has the name of the master discovery service: ips, even with the dns annotation",
-			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "dns"},
-			nodeSets:    []esv1.NodeSet{{Name: "masters"}, {Name: "master-discovery"}},
-			pods:        []corev1.Pod{clusterDNSPod},
-			want:        esv1.SeedHostModeIPs,
-			wantReason:  "the master discovery service cannot be created",
 		},
 		{
 			name:        "dns annotation takes precedence over the existing Pods and the nodeSets",

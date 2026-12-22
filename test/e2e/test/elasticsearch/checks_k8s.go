@@ -370,7 +370,7 @@ func CheckServices(b Builder, k *test.K8sClient) test.Step {
 				b.Elasticsearch.Name + "-es-internal-http",
 				b.Elasticsearch.Name + "-es-http",
 				b.Elasticsearch.Name + "-es-transport",
-				b.Elasticsearch.Name + "-es-master-discovery",
+				b.Elasticsearch.Name + "-master-discovery",
 			} {
 				svc, err := k.GetService(b.Elasticsearch.Namespace, s)
 				if err != nil {

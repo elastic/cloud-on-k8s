@@ -46,7 +46,7 @@ func CheckSeedHosts(b Builder, k *test.K8sClient) test.Step {
 		Test: test.Eventually(func() error {
 			es := b.Elasticsearch
 			// we intentionally hardcode the names here to catch any accidental breaking change
-			svcName := es.Name + "-es-master-discovery"
+			svcName := es.Name + "-master-discovery"
 			configMapName := es.Name + "-es-unicast-hosts"
 			const seedHostsFile = "unicast_hosts.txt"
 			const transportPort = "9300"

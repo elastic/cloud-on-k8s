@@ -54,7 +54,6 @@ const (
 	autoscalingAnnotationUnsupportedErrMsg   = "autoscaling annotation is no longer supported"
 	inconsistentFIPSModeWarningMsg           = "xpack.security.fips_mode.enabled is not consistent across all NodeSets; FIPS mode should be uniform across the cluster"
 	fipsManagedKeystoreUnsupportedWarningMsg = "FIPS mode is enabled in NodeSet configuration but Elasticsearch version is below 9.4.0; the operator cannot manage the keystore password automatically."
-	seedHostsModeDNSNameConflictErrMsg       = "The dns seed hosts mode is not available: the nodeSet %s has the same name as the master discovery service"
 	restartTriggerRemovedWarningMsg          = "Removing the restart-trigger annotation does not cancel an in-progress rolling restart; pods not yet restarted will still be restarted with the previous trigger value."
 	restartTriggerUnchangedWarningMsg        = "Restart-trigger value unchanged; no new rolling restart will be triggered if pods already have this value."
 )
@@ -121,15 +120,8 @@ func validSeedHostsMode(es esv1.Elasticsearch) field.ErrorList {
 		return nil
 	}
 	annotationPath := field.NewPath("metadata").Child("annotations").Key(esv1.SeedHostsModeAnnotation)
-	mode, isSupported := es.SeedHostModeFromAnnotation()
-	if !isSupported {
+	if _, isSupported := es.SeedHostModeFromAnnotation(); !isSupported {
 		return field.ErrorList{field.NotSupported(annotationPath, value, esv1.SupportedSeedHostModes)}
-	}
-	// The "dns" mode needs the master discovery service, which is not created if a nodeSet uses its name.
-	// A nodeSet with this name is not rejected by itself: it may exist in a cluster created before the master
-	// discovery service was introduced, see masterDiscoveryNodeSetNameWarning.
-	if nodeSetName, isConflict := es.MasterDiscoveryServiceNameConflict(); isConflict && mode == esv1.SeedHostModeDNS {
-		return field.ErrorList{field.Invalid(annotationPath, value, fmt.Sprintf(seedHostsModeDNSNameConflictErrMsg, nodeSetName))}
 	}
 	return nil
 }

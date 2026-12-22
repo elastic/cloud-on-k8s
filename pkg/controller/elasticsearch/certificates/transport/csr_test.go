@@ -67,7 +67,7 @@ func Test_createValidatedCertificateTemplate(t *testing.T) {
 func Test_buildGeneralNames(t *testing.T) {
 	expectedCommonName := "test-pod-name.node.test-es-name.test-namespace.es.local"
 	expectedTransportSvcName := "test-es-name-es-transport.test-namespace.svc"
-	expectedMasterDiscoverySvcName := "test-es-name-es-master-discovery.test-namespace.svc"
+	expectedMasterDiscoverySvcName := "test-es-name-master-discovery.test-namespace.svc"
 
 	mkOtherName := func(name string) certificates.OtherName {
 		otherName, err := (&certificates.UTF8StringValuedOtherName{

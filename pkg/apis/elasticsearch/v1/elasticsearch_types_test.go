@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -755,17 +756,11 @@ func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
 			wantReason: `the Pods of the nodeSet data may not resolve the DNS name of the master discovery service (hostNetwork: true, dnsPolicy: "")`,
 		},
 		{
-			name:       "a nodeSet has the name of the master discovery service: ips",
-			nodeSets:   []NodeSet{{Name: "masters"}, {Name: "master-discovery"}},
-			wantMode:   SeedHostModeIPs,
-			wantReason: "the master discovery service cannot be created: the headless service of the nodeSet master-discovery has the same name",
-		},
-		{
-			name:        "a nodeSet with the name of the master discovery service takes precedence over the dns annotation",
+			name:        "a nodeSet named as the suffix of the master discovery service does not change the mode",
 			annotations: map[string]string{SeedHostsModeAnnotation: "dns"},
 			nodeSets:    []NodeSet{{Name: "master-discovery"}},
-			wantMode:    SeedHostModeIPs,
-			wantReason:  "the master discovery service cannot be created: the headless service of the nodeSet master-discovery has the same name",
+			wantMode:    SeedHostModeDNS,
+			wantReason:  "set with the annotation eck.k8s.elastic.co/seed-hosts-mode",
 		},
 		{
 			name:        "unsupported annotation value is not reported as set with the annotation",
@@ -788,29 +783,15 @@ func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
 	}
 }
 
-func TestElasticsearch_MasterDiscoveryServiceNameConflict(t *testing.T) {
-	tests := []struct {
-		name         string
-		nodeSets     []NodeSet
-		wantNodeSet  string
-		wantConflict bool
-	}{
-		{name: "no nodeSet"},
-		{name: "no conflict", nodeSets: []NodeSet{{Name: "masters"}, {Name: "data"}}},
-		{name: "similar names are not a conflict", nodeSets: []NodeSet{{Name: "master"}, {Name: "discovery"}, {Name: "master-discovery-2"}}},
-		{
-			name:         "a nodeSet has the name of the master discovery service",
-			nodeSets:     []NodeSet{{Name: "masters"}, {Name: "master-discovery"}},
-			wantNodeSet:  "master-discovery",
-			wantConflict: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			es := Elasticsearch{Name: "es", Spec: ElasticsearchSpec{NodeSets: tt.nodeSets}}
-			nodeSet, isConflict := es.MasterDiscoveryServiceNameConflict()
-			assert.Equal(t, tt.wantNodeSet, nodeSet)
-			assert.Equal(t, tt.wantConflict, isConflict)
-		})
+// TestMasterDiscoveryService_NoNodeSetNameConflict checks that the master discovery service cannot have the name of
+// a StatefulSet, which is also the name of the headless service of a nodeSet, whatever the name of the nodeSet.
+func TestMasterDiscoveryService_NoNodeSetNameConflict(t *testing.T) {
+	const esName = "es"
+	svcName := MasterDiscoveryService(esName)
+	assert.Equal(t, "es-master-discovery", svcName)
+	// all the StatefulSets of the cluster share this prefix
+	assert.False(t, strings.HasPrefix(svcName, StatefulSet(esName, "")))
+	for _, nodeSetName := range []string{"master-discovery", "discovery", "master", "es-master-discovery"} {
+		assert.NotEqual(t, svcName, StatefulSet(esName, nodeSetName))
 	}
 }

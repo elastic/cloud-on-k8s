@@ -26,7 +26,6 @@ const (
 	internalHTTPServiceSuffix                    = "internal-http"
 	remoteClusterServiceSuffix                   = "remote-cluster"
 	transportServiceSuffix                       = "transport"
-	masterDiscoveryServiceSuffix                 = "master-discovery"
 	elasticUserSecretSuffix                      = "elastic-user"
 	internalUsersSecretSuffix                    = "internal-users"
 	unicastHostsConfigMapSuffix                  = "unicast-hosts"
@@ -57,6 +56,9 @@ const (
 	StackConfigRolesKey = "roles.json"
 )
 
+// masterDiscoveryServiceSuffix is appended to the cluster name as is, see MasterDiscoveryService.
+const masterDiscoveryServiceSuffix = "-master-discovery"
+
 var (
 	// ESNamer is a Namer that is configured with the defaults for resources related to an ES cluster.
 	ESNamer = common_name.NewNamer("es")
@@ -66,7 +68,6 @@ var (
 		secureSettingsSecretSuffix,
 		keystorePasswordSuffix,
 		httpServiceSuffix,
-		masterDiscoveryServiceSuffix,
 		elasticUserSecretSuffix,
 		rolesAndFileRealmSecretSuffix,
 		internalUsersSecretSuffix,
@@ -157,8 +158,13 @@ func TransportService(esName string) string {
 
 // MasterDiscoveryService returns the name of the headless Service that resolves to the master-eligible nodes
 // of a given cluster. Its DNS name is used as a seed host for discovery.
+// The name is not built with ESNamer on purpose: the name of a StatefulSet, which is also the name of its headless
+// Service, is <cluster>-es-<nodeSet>, and a nodeSet can have any name. A name without the "-es-" infix cannot be
+// the name of the headless Service of a nodeSet of the same cluster.
+// Its length needs no validation: it is at most MaxResourceNameLength plus the length of the suffix, which is less
+// than the maximum length of a Service name.
 func MasterDiscoveryService(esName string) string {
-	return ESNamer.Suffix(esName, masterDiscoveryServiceSuffix)
+	return esName + masterDiscoveryServiceSuffix
 }
 
 func InternalHTTPService(esName string) string {
