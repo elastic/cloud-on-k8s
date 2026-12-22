@@ -15,7 +15,7 @@ kind: Elasticsearch
 metadata:
   name: elasticsearch
 spec:
-  version: 9.5.7
+  version: 9.6.0
   auth:
     roles:
       - secretName: my-roles-secret
@@ -31,15 +31,15 @@ metadata:
   name: logstash
 spec:
   count: 1
-  version: 9.5.7
+  version: 9.6.0
   elasticsearchRefs:
     - name: elasticsearch
       clusterName: eck
   pipelines:
     - pipeline.id: main
       config.string: |
-        input { exec { command => "uptime" interval => 10 } } 
-        output { 
+        input { exec { command => "uptime" interval => 10 } }
+        output {
           elasticsearch {
             hosts => [ "${ECK_ES_HOSTS}" ]
             ssl_enabled => true
@@ -50,6 +50,6 @@ spec:
             data_stream => false
             ilm_enabled => false
             manage_template => false
-          } 
+          }
         }
 ---

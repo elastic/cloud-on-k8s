@@ -55,3 +55,12 @@ pull_request_rules:
     actions:
       backport:
         branches: ["3.5"]
+
+  # Backports merged PRs labeled "backport-v3.6" to the 3.6 release branch.
+  - name: backport patches to 3.6 branch
+    conditions:
+      - merged
+      - label=backport-v3.6
+    actions:
+      backport:
+        branches: ["3.6"]
