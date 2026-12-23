@@ -7,6 +7,7 @@ package validation
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -775,6 +776,62 @@ func Test_checkServicesSubjectAltNames(t *testing.T) {
 			},
 			wantFields: []string{"spec.services[0].tls.selfSignedCertificate.subjectAltNames[0].ip"},
 		},
+		{
+			name: "punycode DNS SAN: OK",
+			services: []lsv1alpha1.LogstashService{
+				{Name: "api"},
+				{Name: "beats", TLS: selfSigned(commonv1.SubjectAlternativeName{DNS: "xn--mnchen-3ya.example.com"})},
+			},
+		},
+		{
+			name: "non-ASCII DNS SAN in a custom service: NOK",
+			services: []lsv1alpha1.LogstashService{
+				{Name: "api"},
+				{Name: "beats", TLS: selfSigned(
+					commonv1.SubjectAlternativeName{DNS: "logstash.example.com"},
+					commonv1.SubjectAlternativeName{DNS: "münchen.example.com"},
+				)},
+			},
+			wantFields: []string{"spec.services[1].tls.selfSignedCertificate.subjectAltNames[1].dns"},
+		},
+		{
+			name: "non-ASCII DNS SAN and invalid IP SAN in the API service and in a custom service: NOK",
+			services: []lsv1alpha1.LogstashService{
+				{Name: "api", TLS: selfSigned(commonv1.SubjectAlternativeName{DNS: "münchen.example.com"})},
+				{Name: "beats", TLS: selfSigned(commonv1.SubjectAlternativeName{DNS: "日本.example.com", IP: "not-an-ip"})},
+			},
+			wantFields: []string{
+				"spec.services[0].tls.selfSignedCertificate.subjectAltNames[0].dns",
+				"spec.services[1].tls.selfSignedCertificate.subjectAltNames[0].ip",
+				"spec.services[1].tls.selfSignedCertificate.subjectAltNames[0].dns",
+			},
+		},
+		{
+			name: "non-ASCII DNS SANs in disabled self-signed certificates are ignored: OK",
+			services: []lsv1alpha1.LogstashService{
+				{Name: "api", TLS: commonv1.TLSOptions{SelfSignedCertificate: &commonv1.SelfSignedCertificate{
+					Disabled:                true,
+					SubjectAlternativeNames: []commonv1.SubjectAlternativeName{{DNS: "münchen.example.com"}},
+				}}},
+				{Name: "beats", TLS: commonv1.TLSOptions{SelfSignedCertificate: &commonv1.SelfSignedCertificate{
+					Disabled:                true,
+					SubjectAlternativeNames: []commonv1.SubjectAlternativeName{{DNS: "münchen.example.com"}},
+				}}},
+			},
+		},
+		{
+			name: "non-ASCII DNS SAN in a disabled self-signed certificate of the API service with a certificate Secret: NOK",
+			services: []lsv1alpha1.LogstashService{
+				{Name: "api", TLS: commonv1.TLSOptions{
+					Certificate: commonv1.SecretRef{SecretName: "my-ca"},
+					SelfSignedCertificate: &commonv1.SelfSignedCertificate{
+						Disabled:                true,
+						SubjectAlternativeNames: []commonv1.SubjectAlternativeName{{DNS: "münchen.example.com"}},
+					},
+				}},
+			},
+			wantFields: []string{"spec.services[0].tls.selfSignedCertificate.subjectAltNames[0].dns"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -782,7 +839,11 @@ func Test_checkServicesSubjectAltNames(t *testing.T) {
 			var gotFields []string
 			for _, err := range checkServicesSubjectAltNames(ls) {
 				assert.Equal(t, field.ErrorTypeInvalid, err.Type)
-				assert.Equal(t, invalidSanIPErrMsg, err.Detail)
+				wantDetail := invalidSanIPErrMsg
+				if strings.HasSuffix(err.Field, ".dns") {
+					wantDetail = invalidSanDNSErrMsg
+				}
+				assert.Equal(t, wantDetail, err.Detail)
 				gotFields = append(gotFields, err.Field)
 			}
 			assert.Equal(t, tt.wantFields, gotFields)
@@ -971,6 +1032,19 @@ func TestValidateLogstash_servicesTLS(t *testing.T) {
 		if assert.Error(t, err) {
 			assert.Contains(t, err.Error(), "spec.services[0].tls.selfSignedCertificate.subjectAltNames[0].ip")
 			assert.Contains(t, err.Error(), invalidSanIPErrMsg)
+		}
+	})
+
+	t.Run("a non-ASCII DNS SAN rejects the resource", func(t *testing.T) {
+		_, err := ValidateLogstash(newLogstash(lsv1alpha1.LogstashService{
+			Name: "beats",
+			TLS: commonv1.TLSOptions{SelfSignedCertificate: &commonv1.SelfSignedCertificate{
+				SubjectAlternativeNames: []commonv1.SubjectAlternativeName{{DNS: "münchen.example.com"}},
+			}},
+		}))
+		if assert.Error(t, err) {
+			assert.Contains(t, err.Error(), "spec.services[0].tls.selfSignedCertificate.subjectAltNames[0].dns")
+			assert.Contains(t, err.Error(), invalidSanDNSErrMsg)
 		}
 	})
 

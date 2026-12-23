@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -30,7 +31,8 @@ const (
 		"an implicit logstash-data claim is used (accessModes ReadWriteOnce, storageClassName omitted). " +
 		"An explicit logstash-data claim must match it, except for the storage request. " +
 		"Adding a logstash-data volume to spec.podTemplate.spec.volumes removes the implicit claim."
-	invalidSanIPErrMsg = "Invalid SAN IP address. Must be a valid IPv4 or IPv6 address"
+	invalidSanIPErrMsg  = "Invalid SAN IP address. Must be a valid IPv4 or IPv6 address"
+	invalidSanDNSErrMsg = "Invalid SAN DNS name. Must contain only ASCII characters. Use the punycode form of an internationalized domain name"
 )
 
 type validation func(*lsv1alpha1.Logstash) field.ErrorList
@@ -134,9 +136,10 @@ func checkPipelinesRefSource(a *lsv1alpha1.Logstash) field.ErrorList {
 	return nil
 }
 
-// checkServicesSubjectAltNames ensures that the IP addresses set in the subject alternative names of the Services
-// are valid. Services for which the self-signed certificate is disabled are skipped: their subject alternative names
-// are not added to the certificate, so an invalid IP address must not prevent the reconciliation of an existing
+// checkServicesSubjectAltNames ensures that the IP addresses and the DNS names set in the subject alternative names
+// of the Services can be added to a certificate: an IP address must be valid, and a DNS name must contain only ASCII
+// characters. Services for which the self-signed certificate is disabled are skipped: their subject alternative names
+// are not added to the certificate, so an invalid value must not prevent the reconciliation of an existing
 // resource. The exception is the API Service with a custom certificate Secret: if this Secret only contains a CA,
 // a certificate which includes the subject alternative names of the API Service is still issued from it.
 func checkServicesSubjectAltNames(l *lsv1alpha1.Logstash) field.ErrorList {
@@ -149,17 +152,28 @@ func checkServicesSubjectAltNames(l *lsv1alpha1.Logstash) field.ErrorList {
 		if selfSigned.Disabled && (!l.IsAPIService(service) || service.TLS.Certificate.SecretName == "") {
 			continue
 		}
+		sansPath := field.NewPath("spec").Child("services").Index(i).Child("tls", "selfSignedCertificate", "subjectAltNames")
 		for j, san := range selfSigned.SubjectAlternativeNames {
 			if san.IP != "" && netutil.IPToRFCForm(net.ParseIP(san.IP)) == nil {
-				errs = append(errs, field.Invalid(
-					field.NewPath("spec").Child("services").Index(i).Child("tls", "selfSignedCertificate", "subjectAltNames").Index(j).Child("ip"),
-					san.IP,
-					invalidSanIPErrMsg,
-				))
+				errs = append(errs, field.Invalid(sansPath.Index(j).Child("ip"), san.IP, invalidSanIPErrMsg))
+			}
+			if !isASCII(san.DNS) {
+				errs = append(errs, field.Invalid(sansPath.Index(j).Child("dns"), san.DNS, invalidSanDNSErrMsg))
 			}
 		}
 	}
 	return errs
+}
+
+// isASCII returns true if s contains only ASCII characters. A DNS name is encoded as an IA5String in a certificate,
+// so the creation of a certificate fails if one of its DNS names contains any other character.
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] > unicode.MaxASCII {
+			return false
+		}
+	}
+	return true
 }
 
 // servicesTLSWarnings returns warnings for the TLS options of the Services which have no effect.
