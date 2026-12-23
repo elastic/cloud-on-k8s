@@ -74,7 +74,7 @@ The policy tells the Gateway:
 
 [NOTE]
 ====
-* Change the namespace in `validation.hostname` if you do not deploy Kibana in the `default` namespace.
+* Change the namespace in `validation.hostname` if you do not deploy Kibana in the `default` namespace. The status conditions of the `BackendTLSPolicy` and the `HTTPRoute` do not show a wrong hostname. The requests through the Gateway fail, because the Gateway cannot verify the Kibana certificate. With Traefik, the response is a `500` status.
 * The Gateway API only requires implementations to support a `ConfigMap` in `caCertificateRefs`. If your implementation does not support a `Secret`, copy the `ca.crt` key of the Secret into a `ConfigMap`. In that case, you must update the `ConfigMap` when ECK rotates the certificate authority.
 ====
 
