@@ -20,6 +20,8 @@ spec:
   count: 1
   elasticsearchRef:
     name: hulk                    # The name of the Elasticsearch cluster
+  config:
+    server.publicBaseUrl: "https://kb.example.com"    # The URL that clients use to reach Kibana, add the port if it is not 443
   http:
     tls:
       selfSignedCertificate:
