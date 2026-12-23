@@ -58,12 +58,14 @@ NOTE: A `BackendTLSPolicy` is not necessary. A `BackendTLSPolicy` tells a Gatewa
 
 == Testing
 
-. Make sure that the Gateway accepted the route.
+. Make sure that the Gateway accepted the route and resolved its references.
 +
 [source,sh]
 ----
 kubectl get tlsroute hulk-kibana -o=jsonpath='{.status.parents[*].conditions}'
 ----
++
+In the output, make sure that the `Accepted` condition and the `ResolvedRefs` condition have the status `True`. A route can be accepted when its references are not resolved, for example when the backend Service does not exist.
 
 . Set the address and the port of the Gateway listener. The values depend on your Gateway API implementation and your environment. Use one of these two options.
 +

@@ -87,13 +87,15 @@ include::03-http-route.yaml[]
 
 == Testing
 
-. Make sure that the Gateway accepted the route and the policy.
+. Make sure that the Gateway accepted the route and the policy, and resolved their references.
 +
 [source,sh]
 ----
 kubectl get httproute hulk-kibana -o=jsonpath='{.status.parents[*].conditions}'
 kubectl get backendtlspolicy hulk-kibana -o=jsonpath='{.status.ancestors[*].conditions}'
 ----
++
+In each output, make sure that the `Accepted` condition and the `ResolvedRefs` condition have the status `True`. A route can be accepted when its references are not resolved, for example when the backend Service does not exist.
 
 . Set the address and the port of the Gateway listener. The values depend on your Gateway API implementation and your environment. Use one of these two options.
 +
