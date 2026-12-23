@@ -20,6 +20,26 @@ tests:
               - create
               - update
               - patch
+      - documentIndex: 0
+        contains:
+          path: rules
+          content:
+            apiGroups:
+              - ""
+            resources:
+              - pods
+              - persistentvolumeclaims
+              - secrets
+              - services
+              - configmaps
+            verbs:
+              - get
+              - list
+              - watch
+              - create
+              - update
+              - patch
+              - delete
   - it: should only read and patch the validating webhook configuration
     asserts:
       - documentIndex: 0
@@ -58,4 +78,4 @@ tests:
     asserts:
       - documentIndex: 0
         notExists:
-          path: rules[?(@.resources[0] == "endpoints")]
+          path: rules[*].resources[?(@ == "endpoints")]
