@@ -110,7 +110,7 @@ kubectl get secret hulk-kb-http-certs-public -o=go-template='{{ index .data "ca.
 +
 [source,sh]
 ----
-curl --resolve "kb.example.com:$GATEWAY_PORT:$GATEWAY_HOST" --cacert ca.crt -u "elastic:$ELASTICSEARCH_PASSWORD" "https://kb.example.com:$GATEWAY_PORT/api/status"
+curl --connect-to "kb.example.com:$GATEWAY_PORT:$GATEWAY_HOST:$GATEWAY_PORT" --cacert ca.crt -u "elastic:$ELASTICSEARCH_PASSWORD" "https://kb.example.com:$GATEWAY_PORT/api/status"
 ----
 +
-The `--resolve` option makes `curl` connect to the Gateway and send `kb.example.com` as the SNI. The `--cacert` option makes `curl` verify that the certificate comes from Kibana.
+The `--connect-to` option makes `curl` connect to the address of the Gateway, which can be an IP address or a DNS name, and send `kb.example.com` as the SNI. The `--cacert` option makes `curl` verify that the certificate comes from Kibana.

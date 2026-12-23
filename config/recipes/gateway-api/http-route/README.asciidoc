@@ -133,7 +133,7 @@ export ELASTICSEARCH_PASSWORD=$(kubectl get secret hulk-es-elastic-user -o=go-te
 +
 [source,sh]
 ----
-curl --resolve "kb.example.com:$GATEWAY_PORT:$GATEWAY_HOST" --cacert tls.crt -u "elastic:$ELASTICSEARCH_PASSWORD" "https://kb.example.com:$GATEWAY_PORT/api/status"
+curl --connect-to "kb.example.com:$GATEWAY_PORT:$GATEWAY_HOST:$GATEWAY_PORT" --cacert tls.crt -u "elastic:$ELASTICSEARCH_PASSWORD" "https://kb.example.com:$GATEWAY_PORT/api/status"
 ----
 +
-The `--resolve` option makes `curl` connect to the Gateway and send `kb.example.com` as the hostname. The `--cacert` option makes `curl` verify the certificate of the Gateway. `tls.crt` is the self-signed certificate from the prerequisites.
+The `--connect-to` option makes `curl` connect to the address of the Gateway, which can be an IP address or a DNS name, and send `kb.example.com` as the hostname. The `--cacert` option makes `curl` verify the certificate of the Gateway. `tls.crt` is the self-signed certificate from the prerequisites.
