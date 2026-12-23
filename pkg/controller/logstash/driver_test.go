@@ -19,7 +19,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	toolsevents "k8s.io/client-go/tools/events"
 
@@ -508,8 +507,8 @@ func Test_internalReconcile_customCertificate(t *testing.T) {
 		t.Helper()
 		env := newCertificateTestEnv(t)
 		require.NoError(t, env.client.Create(context.Background(), &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "test", Name: secretName},
-			Data:       data,
+			Namespace: "test", Name: secretName,
+			Data: data,
 		}))
 		return env
 	}
