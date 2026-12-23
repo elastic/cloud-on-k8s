@@ -42,7 +42,7 @@ include::00-prereq-gateway.yaml[]
 ====
 * Change the `gatewayClassName` and the listener port to match your Gateway API implementation.
 * If you use a different Gateway, change the `parentRefs` of the `HTTPRoute` to point to that Gateway.
-* The listener in this manifest accepts routes from all namespaces. If you change `allowedRoutes`, make sure that the listener accepts routes from the namespace of the `HTTPRoute`.
+* The listener in this manifest only accepts routes from the namespace of the Gateway. If the `HTTPRoute` is in a different namespace, change `allowedRoutes` so that the listener accepts routes from that namespace.
 ====
 
 == Recipe
