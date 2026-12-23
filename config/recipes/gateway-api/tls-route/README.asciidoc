@@ -8,9 +8,9 @@ endif::[]
 
 = Use the Kubernetes Gateway API to expose Kibana with TLS passthrough
 
-This recipe shows how to expose Kibana with a `TLSRoute` of the link:https://gateway-api.sigs.k8s.io/[Kubernetes Gateway API].
+This recipe shows how to expose Kibana with a link:https://gateway-api.sigs.k8s.io/[Kubernetes Gateway API] `TLSRoute`.
 
-The Gateway does not terminate TLS. The Gateway reads the hostname in the TLS handshake (SNI) and sends the encrypted stream to Kibana. The Kibana Pod terminates TLS with the certificate that ECK manages. Thus the traffic stays encrypted from the client to Kibana.
+The Gateway does not terminate TLS: it reads the hostname in the TLS handshake (SNI) and sends the encrypted stream to Kibana. The Kibana Pod terminates TLS with the certificate that ECK manages, so the traffic stays encrypted from the client to Kibana.
 
 IMPORTANT: This recipe is for illustration purposes only and should not be considered production-ready.
 

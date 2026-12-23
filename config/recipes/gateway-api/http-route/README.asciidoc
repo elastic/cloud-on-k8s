@@ -8,9 +8,9 @@ endif::[]
 
 = Use the Kubernetes Gateway API to expose Kibana with TLS termination at the Gateway
 
-This recipe shows how to expose Kibana with an `HTTPRoute` of the link:https://gateway-api.sigs.k8s.io/[Kubernetes Gateway API].
+This recipe shows how to expose Kibana with a link:https://gateway-api.sigs.k8s.io/[Kubernetes Gateway API] `HTTPRoute`.
 
-The Gateway terminates TLS. The Gateway decrypts the requests of the clients with its own certificate and reads the HTTP requests. Then the Gateway opens a second TLS connection to Kibana. A `BackendTLSPolicy` tells the Gateway how to make this second connection. Thus the traffic is encrypted on both connections.
+The Gateway terminates TLS: it decrypts the client requests with its own certificate and reads the HTTP requests. It then opens a second TLS connection to Kibana, as configured by a `BackendTLSPolicy`. The traffic is therefore encrypted on both connections.
 
 IMPORTANT: This recipe is for illustration purposes only and should not be considered production-ready.
 
