@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -968,7 +969,12 @@ func (d *OCPDriver) prepareManualCredentials() error {
 		return fmt.Errorf("writing %s: %w", ocpCCOCTLNameFilename, err)
 	}
 
-	if err := d.runClientContainer(credsPath, true, ccoctlCreateArgs); err != nil {
+	// A new run of create-all with the same --name and --output-dir is safe: ccoctl uses the keypair in the
+	// output directory again, and the resources and service accounts that already exist.
+	runCCOCTLCreate := func() (string, error) {
+		return exec.NewCommand(d.clientContainerCmd(credsPath, true, ccoctlCreateArgs)).Output()
+	}
+	if err := runCCOCTLWithRetry("ccoctl gcp create-all", runCCOCTLCreate, time.Sleep); err != nil {
 		return fmt.Errorf("running ccoctl gcp create-all: %w", err)
 	}
 
@@ -980,6 +986,56 @@ func (d *OCPDriver) prepareManualCredentials() error {
 	}
 
 	return nil
+}
+
+const (
+	ccoctlMaxAttempts    = 5
+	ccoctlRetryBaseDelay = 10 * time.Second
+)
+
+// runCCOCTLWithRetry runs a ccoctl command again when it fails because of concurrent changes to the project IAM
+// policy (HTTP 409). Clusters created or deleted at the same time in one project update that policy at the same time,
+// and ccoctl 4.22.x does not retry this error (OCPBUGS-82165). A new run of the command must be safe.
+func runCCOCTLWithRetry(op string, run func() (string, error), sleep func(time.Duration)) error {
+	for attempt := 1; ; attempt++ {
+		out, err := run()
+		if err == nil {
+			return nil
+		}
+		if attempt >= ccoctlMaxAttempts || !isCCOCTLConcurrentPolicyChange(out) {
+			return err
+		}
+		delay := ccoctlRetryDelay(attempt, rand.N[time.Duration])
+		log.Printf("%s failed because of concurrent project IAM policy changes, retrying in %s (attempt %d/%d)",
+			op, delay.Round(time.Second), attempt+1, ccoctlMaxAttempts)
+		sleep(delay)
+	}
+}
+
+// isCCOCTLConcurrentPolicyChange reports whether the ccoctl output contains, on one line, a project IAM policy update
+// that failed because of concurrent changes: the HTTP 409 from ccoctl 4.22.x ("error setting project policy: ...
+// concurrent policy changes"), or the ccoctl 5.x messages when its own retries run out during create or delete.
+// The same GCP error on other IAM policies does not match: for example, ccoctl gcp create-all makes the OIDC bucket
+// public only when it creates the bucket, so a new run after a failed bucket IAM policy update would skip that step.
+func isCCOCTLConcurrentPolicyChange(out string) bool {
+	for line := range strings.SplitSeq(strings.ToLower(out), "\n") {
+		if !strings.Contains(line, "concurrent policy changes") {
+			continue
+		}
+		if strings.Contains(line, "error setting project policy") ||
+			strings.Contains(line, "timed out adding predefined roles to iam service account") ||
+			strings.Contains(line, "timed out removing project policy bindings for service account") {
+			return true
+		}
+	}
+	return false
+}
+
+// ccoctlRetryDelay returns an exponential backoff plus a random jitter of up to the same length, so that jobs that
+// failed at the same time spread out over a window that grows with each attempt. jitter returns a duration in [0, n).
+func ccoctlRetryDelay(attempt int, jitter func(n time.Duration) time.Duration) time.Duration {
+	base := ccoctlRetryBaseDelay << (attempt - 1)
+	return base + jitter(base)
 }
 
 func (d *OCPDriver) resolveCCOCTLDeleteInfraID() (string, error) {
@@ -1029,14 +1085,18 @@ func (d *OCPDriver) deleteManualCredentials() error {
 		"/ccoctl gcp delete --name=%s --project=%s --credentials-requests-dir=%s",
 		infraID, d.plan.Ocp.GCloudProject, credReqsContainerDir,
 	)
-	out, err := exec.NewCommand(d.clientContainerCmd(credsPath, true, ccoctlDeleteArgs)).Output()
-	if err != nil {
-		return fmt.Errorf("running ccoctl gcp delete: %w", err)
-	}
-
 	// ccoctl gcp delete logs per-resource deletion errors and still exits 0; fail if it reported
 	// any non-404 error so delete() keeps cluster state intact for retry.
-	return checkCCOCTLDeleteOutput(out)
+	// A new run of delete is safe: ccoctl only deletes the service accounts that still exist, and the 404
+	// errors for the OIDC bucket and pool that are already deleted are ignored.
+	runCCOCTLDelete := func() (string, error) {
+		out, err := exec.NewCommand(d.clientContainerCmd(credsPath, true, ccoctlDeleteArgs)).Output()
+		if err != nil {
+			return out, fmt.Errorf("running ccoctl gcp delete: %w", err)
+		}
+		return out, checkCCOCTLDeleteOutput(out)
+	}
+	return runCCOCTLWithRetry("ccoctl gcp delete", runCCOCTLDelete, time.Sleep)
 }
 
 // prepareCredReqsContainerDir returns the container path for --credentials-requests-dir during ccoctl delete

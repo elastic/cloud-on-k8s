@@ -6,6 +6,7 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1803,4 +1804,189 @@ func TestOCPDriver_Cleanup_validatesPrefix(t *testing.T) {
 			require.ErrorContains(t, d.Cleanup(tt.prefix, 24*time.Hour), tt.wantErrContain)
 		})
 	}
+}
+
+func Test_runCCOCTLWithRetry(t *testing.T) {
+	const conflictOut = "2026/12/22 21:50:28 Failed to create IAM service accounts: Failed while processing each CredentialsRequest: " +
+		"Failed to add predefined roles for IAM service account example-ab12c-openshift-ingress-gcp: error setting project policy: " +
+		"googleapi: Error 409: There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff."
+	const deniedOut = "2026/12/22 21:50:28 Failed to create workload identity pool: googleapi: Error 403: Permission denied"
+	errExit := errors.New("exit status 1")
+	errDenied := errors.New("exit status 1: permission denied")
+
+	type result struct {
+		out string
+		err error
+	}
+	tests := []struct {
+		name         string
+		results      []result
+		wantErr      error
+		wantAttempts int
+	}{
+		{
+			name:         "success on first attempt",
+			results:      []result{{out: "ok"}},
+			wantAttempts: 1,
+		},
+		{
+			name:         "retries concurrent policy changes until success",
+			results:      []result{{out: conflictOut, err: errExit}, {out: conflictOut, err: errExit}, {out: "ok"}},
+			wantAttempts: 3,
+		},
+		{
+			name:         "does not retry other errors",
+			results:      []result{{out: deniedOut, err: errDenied}},
+			wantErr:      errDenied,
+			wantAttempts: 1,
+		},
+		{
+			name:         "returns a different error that follows a retry",
+			results:      []result{{out: conflictOut, err: errExit}, {out: deniedOut, err: errDenied}},
+			wantErr:      errDenied,
+			wantAttempts: 2,
+		},
+		{
+			name: "gives up after max attempts",
+			results: []result{
+				{out: conflictOut, err: errExit}, {out: conflictOut, err: errExit}, {out: conflictOut, err: errExit},
+				{out: conflictOut, err: errExit}, {out: conflictOut, err: errExit},
+			},
+			wantErr:      errExit,
+			wantAttempts: ccoctlMaxAttempts,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attempts := 0
+			var sleeps []time.Duration
+			run := func() (string, error) {
+				require.Less(t, attempts, len(tt.results), "unexpected ccoctl run")
+				r := tt.results[attempts]
+				attempts++
+				return r.out, r.err
+			}
+			err := runCCOCTLWithRetry("ccoctl gcp create-all", run, func(d time.Duration) { sleeps = append(sleeps, d) })
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantAttempts, attempts)
+			require.Len(t, sleeps, tt.wantAttempts-1)
+			// The wait after attempt i+1 is in [base, 2*base) for base = ccoctlRetryBaseDelay << i.
+			for i, d := range sleeps {
+				base := ccoctlRetryBaseDelay << i
+				require.GreaterOrEqual(t, d, base, "wait after attempt %d", i+1)
+				require.Less(t, d, 2*base, "wait after attempt %d", i+1)
+			}
+		})
+	}
+}
+
+func Test_isCCOCTLConcurrentPolicyChange(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+		want bool
+	}{
+		{
+			name: "ccoctl 4.22.x project IAM policy conflict",
+			out: "2026/12/22 21:50:27 Existing IAM custom role elastic-cloud-dev-openshift-ingress-gcp found, updating permissions\n" +
+				"2026/12/22 21:50:28 Failed to create IAM service accounts: Failed while processing each CredentialsRequest: " +
+				"Failed to add predefined roles for IAM service account example-ab12c-openshift-ingress-gcp: error setting project policy: " +
+				"googleapi: Error 409: There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.\n",
+			want: true,
+		},
+		{
+			name: "ccoctl 4.22.x project IAM policy conflict during delete",
+			out: "2026/12/21 21:53:42 Failed to remove project policy bindings for service account: error updating policy: " +
+				"error setting project policy: googleapi: Error 409: There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.\n",
+			want: true,
+		},
+		{
+			name: "ccoctl 5.x delete timeout after its own retries",
+			out:  "2026/12/21 21:55:00 timed out removing project policy bindings for service account due to concurrent policy changes, please retry\n",
+			want: true,
+		},
+		{
+			name: "ccoctl 5.x timeout after its own retries",
+			out:  "2026/12/22 21:55:00 Timed out adding predefined roles to IAM service account due to concurrent policy changes, please retry\n",
+			want: true,
+		},
+		{
+			name: "match is case insensitive",
+			out:  "ERROR SETTING PROJECT POLICY: googleapi: Error 409: There Were Concurrent Policy Changes.",
+			want: true,
+		},
+		{
+			// ccoctl 5.x logs the conflicts that it retries itself with "change" (singular), and the errors
+			// that it returns with "changes" (plural). A later different failure must not be retried.
+			name: "ccoctl 5.x internal retry message followed by a different failure",
+			out: "2026/12/21 21:50:10 Concurrent policy change detected while adding predefined roles to IAM service account, retrying...\n" +
+				"2026/12/21 21:50:30 Failed to create IAM service accounts: Failed while processing each CredentialsRequest: " +
+				"Failed to add predefined roles for IAM service account example-ab12c-openshift-ingress-gcp: error setting project policy: " +
+				"googleapi: Error 403: Permission denied, forbidden\n",
+			want: false,
+		},
+		{
+			name: "bucket IAM policy conflict is not retried",
+			out:  "2026/12/22 21:50:28 Bucket(\"example-ab12c-oidc\").IAM().SetPolicy: googleapi: Error 409: There were concurrent policy changes.\n",
+			want: false,
+		},
+		{
+			name: "project policy and conflict messages on different lines",
+			out:  "2026/12/22 21:50:28 error setting project policy: googleapi: Error 400: bad request\nError 409: There were concurrent policy changes.\n",
+			want: false,
+		},
+		{
+			name: "service account replication delay timeout",
+			out:  "Timed out adding predefined roles to IAM service account, this is most likely due to a replication delay following creation of the service account, please retry",
+			want: false,
+		},
+		{
+			name: "empty output",
+			out:  "",
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, isCCOCTLConcurrentPolicyChange(tt.out))
+		})
+	}
+}
+
+func Test_ccoctlRetryDelay(t *testing.T) {
+	noJitter := func(time.Duration) time.Duration { return 0 }
+	maxJitter := func(n time.Duration) time.Duration { return n - 1 }
+	for attempt, base := range map[int]time.Duration{1: 10 * time.Second, 2: 20 * time.Second, 3: 40 * time.Second, 4: 80 * time.Second} {
+		// The jitter window is as large as the backoff of the attempt.
+		require.Equal(t, base, ccoctlRetryDelay(attempt, noJitter))
+		require.Equal(t, 2*base-1, ccoctlRetryDelay(attempt, maxJitter))
+	}
+}
+
+// ccoctl gcp delete exits 0 when it fails to remove project policy bindings: the error comes from
+// checkCCOCTLDeleteOutput, and it must be retried like an exit code error.
+func Test_runCCOCTLWithRetry_deleteExitZero(t *testing.T) {
+	outputs := []string{
+		"2026/12/21 21:53:42 Failed to remove project policy bindings for service account: error updating policy: " +
+			"error setting project policy: googleapi: Error 409: There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.\n" +
+			"2026/12/21 21:53:43 Workload identity pool example-ab12c deleted\n",
+		"2026/12/21 21:54:10 IAM service account example-ab12c-openshift-ingress-gcp deleted\n" +
+			"2026/12/21 21:54:11 Failed to delete workload identity pool example-ab12c: googleapi: Error 404: Requested entity was not found., notFound\n",
+	}
+	attempts := 0
+	run := func() (string, error) {
+		out := outputs[attempts]
+		attempts++
+		return out, checkCCOCTLDeleteOutput(out)
+	}
+	sleeps := 0
+	err := runCCOCTLWithRetry("ccoctl gcp delete", run, func(time.Duration) { sleeps++ })
+	require.NoError(t, err)
+	require.Equal(t, 2, attempts)
+	require.Equal(t, 1, sleeps)
 }
