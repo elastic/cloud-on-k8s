@@ -217,7 +217,7 @@ func TestLogstash_CertificateContributingServices(t *testing.T) {
 			wantServices: []string{"beats"},
 		},
 		{
-			name: "SANs are returned in the order of the spec and without duplicates",
+			name: "SANs are returned sorted and without duplicates",
 			services: []LogstashService{
 				{Name: "tcp", TLS: selfSigned(false,
 					commonv1.SubjectAlternativeName{DNS: "tcp.example.com"},
@@ -235,9 +235,28 @@ func TestLogstash_CertificateContributingServices(t *testing.T) {
 			},
 			wantServices: []string{"tcp", "no-tls", "beats"},
 			wantSANs: []commonv1.SubjectAlternativeName{
-				{DNS: "tcp.example.com"},
 				{IP: "1.2.3.4"},
 				{DNS: "beats.example.com"},
+				{DNS: "tcp.example.com"},
+			},
+		},
+		{
+			name: "SANs do not depend on the order of the services",
+			services: []LogstashService{
+				{Name: "beats", TLS: selfSigned(false,
+					commonv1.SubjectAlternativeName{DNS: "beats.example.com"},
+					commonv1.SubjectAlternativeName{IP: "1.2.3.4"},
+				)},
+				{Name: "tcp", TLS: selfSigned(false,
+					commonv1.SubjectAlternativeName{IP: "1.2.3.4"},
+					commonv1.SubjectAlternativeName{DNS: "tcp.example.com"},
+				)},
+			},
+			wantServices: []string{"beats", "tcp"},
+			wantSANs: []commonv1.SubjectAlternativeName{
+				{IP: "1.2.3.4"},
+				{DNS: "beats.example.com"},
+				{DNS: "tcp.example.com"},
 			},
 		},
 	} {

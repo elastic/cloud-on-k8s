@@ -131,7 +131,7 @@ func Test_certificateServices(t *testing.T) {
 			want:       []string{"ls-ls-api", "ls-ls-beats", "ls-ls-udp"},
 		},
 		{
-			name: "API Service first, then contributing Services in the order of the spec",
+			name: "API Service first, then contributing Services sorted by name",
 			services: []logstashv1alpha1.LogstashService{
 				{Name: "tcp", TLS: selfSignedTLS(false)},
 				{Name: "disabled", TLS: selfSignedTLS(true)},
@@ -139,7 +139,7 @@ func Test_certificateServices(t *testing.T) {
 				{Name: "beats", TLS: selfSignedTLS(false)},
 			},
 			reconciled: []corev1.Service{svc("ls-ls-tcp"), svc("ls-ls-disabled"), svc("ls-ls-api"), svc("ls-ls-beats")},
-			want:       []string{"ls-ls-api", "ls-ls-tcp", "ls-ls-beats"},
+			want:       []string{"ls-ls-api", "ls-ls-beats", "ls-ls-tcp"},
 		},
 		{
 			name: "API Service is not included if TLS is disabled for it",
@@ -626,6 +626,32 @@ func Test_internalReconcile_certificateUpdates(t *testing.T) {
 		assert.Contains(t, dnsNames, "logstash.example.com")
 		assert.NotEqual(t, initialCert, env.certSecret().Data[certificates.CertFileName])
 		assert.NotEqual(t, initialHash, env.podTemplate().Annotations[ConfigHashAnnotationName])
+	})
+
+	t.Run("a change in the order of the Services keeps the certificate and the config hash", func(t *testing.T) {
+		env := newCertificateTestEnv(t)
+		tcp := logstashv1alpha1.LogstashService{
+			Name: "tcp",
+			Service: commonv1.ServiceTemplate{Spec: corev1.ServiceSpec{
+				Ports: []corev1.ServicePort{{Name: "tcp", Port: 5000, Protocol: corev1.ProtocolTCP}},
+			}},
+			TLS: selfSignedTLS(false,
+				commonv1.SubjectAlternativeName{DNS: "tcp.example.com"},
+				commonv1.SubjectAlternativeName{IP: "1.2.3.4"},
+			),
+		}
+		beatsSvc := beats(selfSignedTLS(false,
+			commonv1.SubjectAlternativeName{IP: "5.6.7.8"},
+			commonv1.SubjectAlternativeName{DNS: "beats.example.com"},
+		))
+
+		env.reconcile([]logstashv1alpha1.LogstashService{tcp, beatsSvc})
+		initialCert := env.certSecret().Data[certificates.CertFileName]
+		initialHash := env.podTemplate().Annotations[ConfigHashAnnotationName]
+
+		env.reconcile([]logstashv1alpha1.LogstashService{beatsSvc, tcp})
+		assert.Equal(t, initialCert, env.certSecret().Data[certificates.CertFileName])
+		assert.Equal(t, initialHash, env.podTemplate().Annotations[ConfigHashAnnotationName])
 	})
 
 	t.Run("the certificate is removed with the last contributing Service when TLS is disabled for the API Service", func(t *testing.T) {

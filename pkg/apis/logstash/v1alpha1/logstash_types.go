@@ -5,7 +5,10 @@
 package v1alpha1
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -483,7 +486,8 @@ func (l *Logstash) CertificateContributingServices() []LogstashService {
 }
 
 // ExtraCertificateSANs returns the subject alternative names set on the Services returned by
-// CertificateContributingServices, in the order of the spec and without duplicates.
+// CertificateContributingServices, sorted and without duplicates. The order does not depend on the order of the spec,
+// because a change in the order of the subject alternative names issues a new certificate, which restarts the Pods.
 func (l *Logstash) ExtraCertificateSANs() []commonv1.SubjectAlternativeName {
 	var sans []commonv1.SubjectAlternativeName
 	seen := make(map[commonv1.SubjectAlternativeName]struct{})
@@ -499,6 +503,9 @@ func (l *Logstash) ExtraCertificateSANs() []commonv1.SubjectAlternativeName {
 			sans = append(sans, san)
 		}
 	}
+	slices.SortFunc(sans, func(a, b commonv1.SubjectAlternativeName) int {
+		return cmp.Or(strings.Compare(a.DNS, b.DNS), strings.Compare(a.IP, b.IP))
+	})
 	return sans
 }
 
