@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1847,11 +1848,8 @@ func Test_runCCOCTLWithRetry(t *testing.T) {
 			wantAttempts: 2,
 		},
 		{
-			name: "gives up after max attempts",
-			results: []result{
-				{out: conflictOut, err: errExit}, {out: conflictOut, err: errExit}, {out: conflictOut, err: errExit},
-				{out: conflictOut, err: errExit}, {out: conflictOut, err: errExit},
-			},
+			name:         "gives up after max attempts",
+			results:      slices.Repeat([]result{{out: conflictOut, err: errExit}}, ccoctlMaxAttempts),
 			wantErr:      errExit,
 			wantAttempts: ccoctlMaxAttempts,
 		},
@@ -1875,9 +1873,9 @@ func Test_runCCOCTLWithRetry(t *testing.T) {
 			}
 			require.Equal(t, tt.wantAttempts, attempts)
 			require.Len(t, sleeps, tt.wantAttempts-1)
-			// The wait after attempt i+1 is in [base, 2*base) for base = ccoctlRetryBaseDelay << i.
+			// The wait after attempt i+1 is in [base, 2*base) for base = ccoctlRetryBaseDelay << i, up to the cap.
 			for i, d := range sleeps {
-				base := ccoctlRetryBaseDelay << i
+				base := min(ccoctlRetryBaseDelay<<i, ccoctlRetryMaxBackoff)
 				require.GreaterOrEqual(t, d, base, "wait after attempt %d", i+1)
 				require.Less(t, d, 2*base, "wait after attempt %d", i+1)
 			}
@@ -1961,8 +1959,8 @@ func Test_isCCOCTLConcurrentPolicyChange(t *testing.T) {
 func Test_ccoctlRetryDelay(t *testing.T) {
 	noJitter := func(time.Duration) time.Duration { return 0 }
 	maxJitter := func(n time.Duration) time.Duration { return n - 1 }
-	for attempt, base := range map[int]time.Duration{1: 10 * time.Second, 2: 20 * time.Second, 3: 40 * time.Second, 4: 80 * time.Second} {
-		// The jitter window is as large as the backoff of the attempt.
+	for attempt, base := range map[int]time.Duration{1: 10 * time.Second, 2: 20 * time.Second, 3: 40 * time.Second, 4: 40 * time.Second, 7: 40 * time.Second} {
+		// The jitter window is as large as the backoff of the attempt, and the backoff stops growing at the cap.
 		require.Equal(t, base, ccoctlRetryDelay(attempt, noJitter))
 		require.Equal(t, 2*base-1, ccoctlRetryDelay(attempt, maxJitter))
 	}

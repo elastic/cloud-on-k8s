@@ -989,8 +989,11 @@ func (d *OCPDriver) prepareManualCredentials() error {
 }
 
 const (
-	ccoctlMaxAttempts    = 5
+	ccoctlMaxAttempts    = 12
 	ccoctlRetryBaseDelay = 10 * time.Second
+	// ccoctlRetryMaxBackoff caps the backoff (jitter excluded): a retry keeps the progress of the previous runs and
+	// has few bindings left to write, so a long wait only slows the job down.
+	ccoctlRetryMaxBackoff = 40 * time.Second
 )
 
 // runCCOCTLWithRetry runs a ccoctl command again when it fails because of concurrent changes to the project IAM
@@ -1031,10 +1034,10 @@ func isCCOCTLConcurrentPolicyChange(out string) bool {
 	return false
 }
 
-// ccoctlRetryDelay returns an exponential backoff plus a random jitter of up to the same length, so that jobs that
-// failed at the same time spread out over a window that grows with each attempt. jitter returns a duration in [0, n).
+// ccoctlRetryDelay returns an exponential backoff, capped at ccoctlRetryMaxBackoff, plus a random jitter of up to the
+// same length, so that jobs that failed at the same time do not retry at the same time. jitter returns a duration in [0, n).
 func ccoctlRetryDelay(attempt int, jitter func(n time.Duration) time.Duration) time.Duration {
-	base := ccoctlRetryBaseDelay << (attempt - 1)
+	base := min(ccoctlRetryBaseDelay<<(attempt-1), ccoctlRetryMaxBackoff)
 	return base + jitter(base)
 }
 
