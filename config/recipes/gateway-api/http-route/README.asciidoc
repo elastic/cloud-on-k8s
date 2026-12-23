@@ -16,13 +16,13 @@ IMPORTANT: This recipe is for illustration purposes only and should not be consi
 
 CAUTION: This recipe uses the `node.store.allow_mmap: false` configuration value to avoid configuring memory mapping settings on the underlying host. This could have a significant performance impact on your Elasticsearch clusters and should not be used in production without careful consideration. See https://www.elastic.co/guide/en/cloud-on-k8s/current/k8s-virtual-memory.html for more information.
 
-NOTE: The manifests and the commands in this recipe use link:https://doc.traefik.io/traefik/[Traefik] as the Gateway API implementation. They were tested with ECK 3.5.0 and Traefik 3.8.0. Traefik was installed with its Helm chart, with the Kubernetes Gateway provider enabled (`providers.kubernetesGateway.enabled=true`). The listener port of the Gateway is the port of a Traefik entry point (`8443` for the default `websecure` entry point). If you use a different implementation, change the `gatewayClassName`, the listener port, and the commands in the Testing section.
+NOTE: The manifests and the commands in this recipe use link:https://doc.traefik.io/traefik/[Traefik] as the Gateway API implementation. They were tested with ECK 3.5.0 and Traefik 3.8.0. Traefik 3.8 supports version v1.7.0 of the Gateway API CRDs and does not support v1.5.x or earlier versions. Traefik was installed with its Helm chart, with the Kubernetes Gateway provider enabled (`providers.kubernetesGateway.enabled=true`). The listener port of the Gateway is the port of a Traefik entry point (`8443` for the default `websecure` entry point). If you use a different implementation, change the `gatewayClassName`, the listener port, and the commands in the Testing section.
 
 NOTE: This recipe and the link:../tls-route/README.asciidoc[`tls-route`] recipe use the same resource names. Do not deploy the two recipes in the same namespace at the same time.
 
 == Prerequisites
 
-- The Gateway API CRDs, in a version that serves `BackendTLSPolicy` as `gateway.networking.k8s.io/v1`. See: https://gateway-api.sigs.k8s.io/guides/#installing-gateway-api
+- The Gateway API CRDs of the Standard channel, version v1.4.0 or later. These versions serve `BackendTLSPolicy` as `gateway.networking.k8s.io/v1`. See: https://gateway-api.sigs.k8s.io/guides/#installing-gateway-api
 - A Gateway API implementation that supports `HTTPRoute` and `BackendTLSPolicy`. See: https://gateway-api.sigs.k8s.io/implementations/
 - A TLS certificate for the hostname that clients use (`kb.example.com` in this recipe). The Gateway presents this certificate to clients. If you do not have a certificate, create a self-signed certificate and store it in a Secret. Create the Secret in the namespace of the Gateway:
 +

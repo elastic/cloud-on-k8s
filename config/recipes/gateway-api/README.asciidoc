@@ -14,7 +14,7 @@ link:tls-route/README.asciidoc[`tls-route/`]:: TLS passthrough with a `TLSRoute`
 
 link:http-route/README.asciidoc[`http-route/`]:: TLS termination at the Gateway with an `HTTPRoute`. The Gateway terminates TLS with its own certificate and can route on HTTP attributes such as paths and headers. A `BackendTLSPolicy` makes the Gateway use TLS for its connection to Kibana.
 
-The manifests and the commands in these recipes use link:https://doc.traefik.io/traefik/[Traefik] as the Gateway API implementation. They were tested with ECK 3.5.0 and Traefik 3.8.0. Traefik was installed with its Helm chart, with the Kubernetes Gateway provider enabled (`providers.kubernetesGateway.enabled=true`). The two recipes use the same resource names, so do not deploy them in the same namespace at the same time.
+The manifests and the commands in these recipes use link:https://doc.traefik.io/traefik/[Traefik] as the Gateway API implementation. They were tested with ECK 3.5.0 and Traefik 3.8.0. Traefik 3.8 supports version v1.7.0 of the Gateway API CRDs and does not support v1.5.x or earlier versions. Traefik was installed with its Helm chart, with the Kubernetes Gateway provider enabled (`providers.kubernetesGateway.enabled=true`). The two recipes use the same resource names, so do not deploy them in the same namespace at the same time.
 
 IMPORTANT: These recipes are for illustration purposes only and should not be considered production-ready.
 
