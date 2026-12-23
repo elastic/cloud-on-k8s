@@ -6,6 +6,10 @@ package logstash
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"slices"
 	"testing"
 	"time"
@@ -15,6 +19,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	toolsevents "k8s.io/client-go/tools/events"
 
@@ -239,13 +244,20 @@ func (e *certificateTestEnv) certSecret() *corev1.Secret {
 	return &secret
 }
 
-// certSANs returns the DNS names and the IP addresses of the HTTP certificate.
-func (e *certificateTestEnv) certSANs() ([]string, []string) {
+// cert returns the HTTP certificate.
+func (e *certificateTestEnv) cert() *x509.Certificate {
 	e.t.Helper()
 	secret := e.certSecret()
 	require.NotNil(e.t, secret, "the HTTP certificates Secret must exist")
 	cert, err := certificates.GetPrimaryCertificate(secret.Data[certificates.CertFileName])
 	require.NoError(e.t, err)
+	return cert
+}
+
+// certSANs returns the DNS names and the IP addresses of the HTTP certificate.
+func (e *certificateTestEnv) certSANs() ([]string, []string) {
+	e.t.Helper()
+	cert := e.cert()
 	ips := make([]string, 0, len(cert.IPAddresses))
 	for _, ip := range cert.IPAddresses {
 		ips = append(ips, ip.String())
@@ -392,6 +404,27 @@ func Test_internalReconcile_certificate(t *testing.T) {
 			wantMount:  true,
 			wantUseTLS: "false",
 		},
+		{
+			name: "TLS disabled for the API Service: the SANs of the API Service are not added",
+			services: []logstashv1alpha1.LogstashService{
+				{Name: "api", TLS: selfSignedTLS(true,
+					commonv1.SubjectAlternativeName{DNS: "api.example.com"},
+					commonv1.SubjectAlternativeName{IP: "5.6.7.8"},
+				)},
+				beatsService(selfSignedTLS(false, beatsSANs...)),
+			},
+			wantSecret: true,
+			wantDNSNames: []string{
+				"ls-ls-http.test.ls.local",
+				"ls-ls-http",
+				"ls-ls-beats.test.svc",
+				"ls-ls-beats.test",
+				"logstash.example.com",
+			},
+			wantIPs:    []string{"10.11.12.13", "1.2.3.4"},
+			wantMount:  true,
+			wantUseTLS: "false",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -418,6 +451,145 @@ func Test_internalReconcile_certificate(t *testing.T) {
 			require.NotNil(t, useTLS)
 			assert.Equal(t, tt.wantUseTLS, useTLS.Value)
 			assert.Equal(t, tt.wantUseTLS == "true", GetEnvByName(initContainer.Env, APIKeystorePassEnv) != nil)
+		})
+	}
+}
+
+// Test_internalReconcile_customCertificate checks the certificate when the API Service references a custom certificate
+// Secret and another Service contributes to the certificate.
+func Test_internalReconcile_customCertificate(t *testing.T) {
+	const secretName = "my-cert"
+
+	ca, err := certificates.NewSelfSignedCA(certificates.CABuilderOptions{Subject: pkix.Name{CommonName: "custom-ca"}})
+	require.NoError(t, err)
+	caPEM := certificates.EncodePEMCert(ca.Cert.Raw)
+	caKeyPEM, err := certificates.EncodePEMPrivateKey(ca.PrivateKey)
+	require.NoError(t, err)
+
+	leafKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	leafKeyPEM, err := certificates.EncodePEMPrivateKey(leafKey)
+	require.NoError(t, err)
+	leaf, err := ca.CreateCertificate(certificates.ValidatedCertificateTemplate{
+		Subject:   pkix.Name{CommonName: "custom-leaf"},
+		DNSNames:  []string{"custom.example.com"},
+		NotBefore: time.Now().Add(-10 * time.Minute),
+		NotAfter:  time.Now().Add(time.Hour),
+		PublicKey: leafKey.Public(),
+	})
+	require.NoError(t, err)
+	leafPEM := certificates.EncodePEMCert(leaf)
+
+	beats := logstashv1alpha1.LogstashService{
+		Name: "beats",
+		Service: commonv1.ServiceTemplate{Spec: corev1.ServiceSpec{
+			Ports:       []corev1.ServicePort{{Name: "beats", Port: 5044, Protocol: corev1.ProtocolTCP}},
+			ExternalIPs: []string{"10.11.12.13"},
+		}},
+		TLS: selfSignedTLS(false,
+			commonv1.SubjectAlternativeName{DNS: "logstash.example.com"},
+			commonv1.SubjectAlternativeName{IP: "1.2.3.4"},
+		),
+	}
+	apiSAN := commonv1.SubjectAlternativeName{DNS: "api.example.com"}
+	// SANs when the certificate is issued for the API Service and for the beats Service.
+	issuedDNSNames := []string{
+		"ls-ls-http.test.ls.local",
+		"ls-ls-http",
+		"ls-ls-api.test.svc",
+		"ls-ls-api.test",
+		"ls-ls-beats.test.svc",
+		"ls-ls-beats.test",
+	}
+	issuedIPs := []string{"10.11.12.13", "1.2.3.4"}
+
+	// newEnv returns a test environment in which the custom certificate Secret exists with the given content.
+	newEnv := func(t *testing.T, data map[string][]byte) *certificateTestEnv {
+		t.Helper()
+		env := newCertificateTestEnv(t)
+		require.NoError(t, env.client.Create(context.Background(), &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "test", Name: secretName},
+			Data:       data,
+		}))
+		return env
+	}
+	// requireAPIServerTLS checks that the certificate is mounted and that TLS is enabled for the API server.
+	requireAPIServerTLS := func(t *testing.T, env *certificateTestEnv) {
+		t.Helper()
+		podTemplate := env.podTemplate()
+		assert.True(t, hasHTTPCertsVolumeMount(podTemplate))
+		initContainer := GetConfigInitContainer(podTemplate.Spec)
+		require.NotNil(t, initContainer)
+		useTLS := GetEnvByName(initContainer.Env, UseTLSEnv)
+		require.NotNil(t, useTLS)
+		assert.Equal(t, "true", useTLS.Value)
+	}
+
+	t.Run("a custom certificate is used as is: the other Services do not change it", func(t *testing.T) {
+		env := newEnv(t, map[string][]byte{
+			certificates.CertFileName: leafPEM,
+			certificates.KeyFileName:  leafKeyPEM,
+		})
+		env.reconcile([]logstashv1alpha1.LogstashService{
+			{Name: "api", TLS: commonv1.TLSOptions{Certificate: commonv1.SecretRef{SecretName: secretName}}},
+			beats,
+		})
+
+		secret := env.certSecret()
+		require.NotNil(t, secret)
+		assert.Equal(t, leafPEM, secret.Data[certificates.CertFileName])
+		assert.Equal(t, leafKeyPEM, secret.Data[certificates.KeyFileName])
+		dnsNames, ips := env.certSANs()
+		assert.Equal(t, []string{"custom.example.com"}, dnsNames)
+		assert.Empty(t, ips)
+		requireAPIServerTLS(t, env)
+	})
+
+	caOnly := map[string][]byte{
+		certificates.CAFileName:    caPEM,
+		certificates.CAKeyFileName: caKeyPEM,
+	}
+	caTests := []struct {
+		name         string
+		apiTLS       commonv1.TLSOptions
+		wantDNSNames []string
+	}{
+		{
+			name:         "a custom CA issues a certificate with the names and the SANs of the other Services",
+			apiTLS:       commonv1.TLSOptions{Certificate: commonv1.SecretRef{SecretName: secretName}},
+			wantDNSNames: slices.Concat(issuedDNSNames, []string{"logstash.example.com"}),
+		},
+		{
+			name: "a custom CA issues the same certificate when the self-signed certificate of the API Service is disabled",
+			apiTLS: commonv1.TLSOptions{
+				SelfSignedCertificate: &commonv1.SelfSignedCertificate{Disabled: true},
+				Certificate:           commonv1.SecretRef{SecretName: secretName},
+			},
+			wantDNSNames: slices.Concat(issuedDNSNames, []string{"logstash.example.com"}),
+		},
+		{
+			name: "a custom CA issues a certificate with the SANs of the API Service, even if its self-signed certificate is disabled",
+			apiTLS: commonv1.TLSOptions{
+				SelfSignedCertificate: &commonv1.SelfSignedCertificate{
+					Disabled:                true,
+					SubjectAlternativeNames: []commonv1.SubjectAlternativeName{apiSAN},
+				},
+				Certificate: commonv1.SecretRef{SecretName: secretName},
+			},
+			wantDNSNames: slices.Concat(issuedDNSNames, []string{"api.example.com", "logstash.example.com"}),
+		},
+	}
+	for _, tt := range caTests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newEnv(t, caOnly)
+			env.reconcile([]logstashv1alpha1.LogstashService{{Name: "api", TLS: tt.apiTLS}, beats})
+
+			cert := env.cert()
+			require.NoError(t, cert.CheckSignatureFrom(ca.Cert), "the certificate must be issued by the custom CA")
+			dnsNames, ips := env.certSANs()
+			assert.Equal(t, tt.wantDNSNames, dnsNames)
+			assert.Equal(t, issuedIPs, ips)
+			requireAPIServerTLS(t, env)
 		})
 	}
 }
