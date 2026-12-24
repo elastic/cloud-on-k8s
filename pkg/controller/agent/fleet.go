@@ -453,15 +453,29 @@ func maybeReconcileFleetEnrollment(params Params, lookupOutputs bool, esURL stri
 	// close the connections once all the Fleet API requests are done, the client is not reused across reconciliations
 	defer api.client.CloseIdleConnections()
 	token, err := reconcileEnrollmentToken(params, api)
-	var outputs fleetOutputs
-	if err == nil && lookupOutputs {
-		outputs, err = api.elasticsearchOutputs(params.Context, token.PolicyID, esURL, cachedFleetOutputs(params))
-		if err == nil && outputs.parseErr != nil {
-			message := fmt.Sprintf("Certificate reloading is considered disabled: %v", outputs.parseErr)
-			log.V(1).Info(message)
-			k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionPolicyRetrieval, message)
-		}
+	switch {
+	case commonhttp.IsUnauthorized(err):
+		const message = "ECK cannot setup Fleet enrollment. Waiting for Kibana credentials. This should be a transient issue."
+		log.V(1).Info(err.Error())
+		log.Info(message)
+		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonDelayed, events.EventActionAssociationPreconditionCheck, message)
+		result.WithRequeue()
+		return token, fleetOutputs{}
+	case commonhttp.IsNotFound(err):
+		message := fmt.Sprintf("ECK cannot setup Fleet enrollment. This is likely a mis-configuration. %s", err.Error())
+		log.Info(message)
+		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionEnrollment, message)
+		result.WithRequeue()
+		return token, fleetOutputs{}
+	case err != nil:
+		result.WithError(err)
+		return token, fleetOutputs{}
 	}
+	if !lookupOutputs {
+		return token, fleetOutputs{}
+	}
+
+	outputs, err := api.elasticsearchOutputs(params.Context, token.PolicyID, esURL, cachedFleetOutputs(params))
 	notDeployed, isNotDeployed := errors.AsType[policyRevisionNotDeployedError](err)
 	switch {
 	case isNotDeployed:
@@ -470,19 +484,21 @@ func maybeReconcileFleetEnrollment(params Params, lookupOutputs bool, esURL stri
 		log.Info(message)
 		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonDelayed, events.EventActionPolicyRetrieval, message)
 		result.WithRequeue()
-	case commonhttp.IsUnauthorized(err):
-		const message = "ECK cannot setup Fleet enrollment. Waiting for Kibana credentials. This should be a transient issue."
-		log.V(1).Info(err.Error())
-		log.Info(message)
-		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonDelayed, events.EventActionAssociationPreconditionCheck, message)
-		result.WithRequeue()
+		return token, fleetOutputs{}
 	case commonhttp.IsNotFound(err):
-		message := fmt.Sprintf("ECK cannot setup Fleet enrollment. This is likely a mis-configuration. %s", err.Error())
+		message := fmt.Sprintf("ECK cannot read agent policy %s from Fleet. This is likely a mis-configuration. %s", token.PolicyID, err.Error())
 		log.Info(message)
-		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionEnrollment, message)
+		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionPolicyRetrieval, message)
 		result.WithRequeue()
+		return token, fleetOutputs{}
 	case err != nil:
 		result.WithError(err)
+		return token, fleetOutputs{}
+	}
+	if outputs.parseErr != nil {
+		message := fmt.Sprintf("Certificate reloading is considered disabled: %v", outputs.parseErr)
+		log.V(1).Info(message)
+		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionPolicyRetrieval, message)
 	}
 	return token, outputs
 }

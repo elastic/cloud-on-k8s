@@ -874,24 +874,33 @@ func Test_maybeReconcileFleetEnrollment_closesConnections(t *testing.T) {
 	}
 }
 
-func Test_maybeReconcileFleetEnrollment_policyRevisionNotDeployed(t *testing.T) {
+func Test_maybeReconcileFleetEnrollment_outputsLookupErrors(t *testing.T) {
 	tests := []struct {
 		name string
+		// policyNotFound is true when Fleet does not find the agent policy, otherwise its current revision is not deployed
+		policyNotFound bool
 		// cachedRevision is the revision of the outputs stored by a previous reconciliation, none if zero
 		cachedRevision int
 		wantRequeue    bool
-		wantEvents     int
-		wantOutputs    fleetOutputs
+		// wantEvents are the expected events, matched as substrings
+		wantEvents  []string
+		wantOutputs fleetOutputs
 	}{
 		{
 			name:        "no cached outputs: wait for Fleet",
 			wantRequeue: true,
-			wantEvents:  1,
+			wantEvents:  []string{"Warning Delayed ECK is waiting for Fleet to deploy revision 3 of agent policy p"},
 		},
 		{
 			name:           "cached outputs of a previous revision: reuse them, as the agents still run that revision",
 			cachedRevision: 2,
 			wantOutputs:    fleetOutputs{PolicyID: "p", Revision: 2, ESURL: "https://es:9200", CAKeys: []string{"default"}},
+		},
+		{
+			name:           "agent policy not found: report the mis-configuration",
+			policyNotFound: true,
+			wantRequeue:    true,
+			wantEvents:     []string{"Warning Unexpected ECK cannot read agent policy p from Fleet. This is likely a mis-configuration."},
 		},
 	}
 	for _, tt := range tests {
@@ -901,6 +910,10 @@ func Test_maybeReconcileFleetEnrollment_policyRevisionNotDeployed(t *testing.T) 
 				case "/api/fleet/enrollment_api_keys/token":
 					_, _ = io.WriteString(w, `{"item":{"id":"token","active":true,"policy_id":"p"}}`)
 				case "/api/fleet/agent_policies/p":
+					if tt.policyNotFound {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
 					_, _ = io.WriteString(w, `{"item":{"id":"p","revision":3}}`)
 				default:
 					// the current revision of the policy is not deployed
@@ -953,9 +966,9 @@ func Test_maybeReconcileFleetEnrollment_policyRevisionNotDeployed(t *testing.T) 
 			for e := range recorder.Events {
 				gotEvents = append(gotEvents, e)
 			}
-			require.Len(t, gotEvents, tt.wantEvents)
-			for _, e := range gotEvents {
-				require.Contains(t, e, "Warning Delayed ECK is waiting for Fleet to deploy revision 3 of agent policy p")
+			require.Len(t, gotEvents, len(tt.wantEvents))
+			for i, want := range tt.wantEvents {
+				require.Contains(t, gotEvents[i], want)
 			}
 		})
 	}
