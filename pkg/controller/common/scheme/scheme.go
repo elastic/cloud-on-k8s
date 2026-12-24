@@ -25,6 +25,7 @@ import (
 	entv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/enterprisesearch/v1"
 	entv1beta1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/enterprisesearch/v1beta1"
 	kbv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/kibana/v1"
+	kbv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/kibana/v1alpha1"
 	kbv1beta1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/kibana/v1beta1"
 	logstashv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/logstash/v1alpha1"
 	emsv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/maps/v1alpha1"
@@ -62,6 +63,7 @@ func SetupScheme() {
 		esv1.AddToScheme,
 		easv1alpha1.AddToScheme,
 		kbv1.AddToScheme,
+		kbv1alpha1.AddToScheme,
 		entv1.AddToScheme,
 		beatv1beta1.AddToScheme,
 		agentv1alpha1.AddToScheme,

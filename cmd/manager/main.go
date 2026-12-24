@@ -85,6 +85,7 @@ import (
 	esvalidation "github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/validation"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/enterprisesearch"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/kibana"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/kibanaresource"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/license"
 	licensetrial "github.com/elastic/cloud-on-k8s/v3/pkg/controller/license/trial"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/logstash"
@@ -1077,6 +1078,7 @@ func registerControllers(mgr manager.Manager, params operator.Parameters, access
 		{name: "Elasticsearch", registerFunc: elasticsearch.Add},
 		{name: "ElasticsearchAutoscaling", registerFunc: autoscaling.Add},
 		{name: "Kibana", registerFunc: kibana.Add},
+		{name: "KibanaResource", registerFunc: kibanaresource.Add},
 		{name: "EnterpriseSearch", registerFunc: enterprisesearch.Add},
 		{name: "Beats", registerFunc: beat.Add},
 		{name: "License", registerFunc: license.Add},
