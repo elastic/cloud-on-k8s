@@ -7,7 +7,9 @@ package validation
 import (
 	"context"
 	"fmt"
+	"net"
 	"slices"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -20,6 +22,7 @@ import (
 	volumevalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume/validations"
 	lsvolume "github.com/elastic/cloud-on-k8s/v3/pkg/controller/logstash/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
+	netutil "github.com/elastic/cloud-on-k8s/v3/pkg/utils/net"
 )
 
 const (
@@ -28,6 +31,8 @@ const (
 		"an implicit logstash-data claim is used (accessModes ReadWriteOnce, storageClassName omitted). " +
 		"An explicit logstash-data claim must match it, except for the storage request. " +
 		"Adding a logstash-data volume to spec.podTemplate.spec.volumes removes the implicit claim."
+	invalidSanIPErrMsg  = "Invalid SAN IP address. Must be a valid IPv4 or IPv6 address"
+	invalidSanDNSErrMsg = "Invalid SAN DNS name. Must contain only ASCII characters. Use the punycode form of an internationalized domain name"
 )
 
 type validation func(*lsv1alpha1.Logstash) field.ErrorList
@@ -56,6 +61,7 @@ func validations() []validation {
 		checkConsistentESRefAuthentication,
 		checkSinglePipelineSource,
 		checkPipelinesRefSource,
+		checkServicesSubjectAltNames,
 		commonv1.PauseOrchestrationAnnotationCheck[*lsv1alpha1.Logstash](),
 	}
 }
@@ -128,6 +134,94 @@ func checkPipelinesRefSource(a *lsv1alpha1.Logstash) field.ErrorList {
 		}
 	}
 	return nil
+}
+
+// checkServicesSubjectAltNames ensures that the IP addresses and the DNS names set in the subject alternative names
+// of the Services can be added to a certificate: an IP address must be valid, and a DNS name must contain only ASCII
+// characters. Services for which the self-signed certificate is disabled are skipped: their subject alternative names
+// are not added to the certificate, so an invalid value must not prevent the reconciliation of an existing
+// resource. The exception is the API Service with a custom certificate Secret: if this Secret only contains a CA,
+// a certificate which includes the subject alternative names of the API Service is still issued from it.
+func checkServicesSubjectAltNames(l *lsv1alpha1.Logstash) field.ErrorList {
+	var errs field.ErrorList
+	for i, service := range l.Spec.Services {
+		selfSigned := service.TLS.SelfSignedCertificate
+		if selfSigned == nil {
+			continue
+		}
+		if selfSigned.Disabled && (!l.IsAPIService(service) || service.TLS.Certificate.SecretName == "") {
+			continue
+		}
+		sansPath := field.NewPath("spec").Child("services").Index(i).Child("tls", "selfSignedCertificate", "subjectAltNames")
+		for j, san := range selfSigned.SubjectAlternativeNames {
+			if san.IP != "" && netutil.IPToRFCForm(net.ParseIP(san.IP)) == nil {
+				errs = append(errs, field.Invalid(sansPath.Index(j).Child("ip"), san.IP, invalidSanIPErrMsg))
+			}
+			if !isASCII(san.DNS) {
+				errs = append(errs, field.Invalid(sansPath.Index(j).Child("dns"), san.DNS, invalidSanDNSErrMsg))
+			}
+		}
+	}
+	return errs
+}
+
+// isASCII returns true if s contains only ASCII characters. A DNS name is encoded as an IA5String in a certificate,
+// so the creation of a certificate fails if one of its DNS names contains any other character.
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] > unicode.MaxASCII {
+			return false
+		}
+	}
+	return true
+}
+
+// servicesTLSWarnings returns warnings for the TLS options of the Services which have no effect.
+// Logstash uses a single certificate, issued according to the TLS options of the API Service. The other Services
+// can only add subject alternative names to it, and only if this certificate is issued by the operator: either
+// self-signed, or signed by a custom CA when the certificate Secret of the API Service only contains a CA.
+// The content of this Secret is not known here, so the warning for a custom certificate covers both cases.
+func servicesTLSWarnings(l *lsv1alpha1.Logstash) []string {
+	var warnings []string
+	apiCustomCert := l.APIServerTLSOptions().Certificate.SecretName != ""
+	for i, service := range l.Spec.Services {
+		if l.IsAPIService(service) {
+			continue
+		}
+		tlsPath := field.NewPath("spec").Child("services").Index(i).Child("tls")
+		if service.TLS.Certificate.SecretName != "" {
+			warnings = append(warnings, fmt.Sprintf(
+				"%s is ignored: Logstash uses a single certificate, which is configured in the TLS options of the `%s` Service",
+				tlsPath.Child("certificate"), lsv1alpha1.APIServiceShortName,
+			))
+		}
+		if service.TLS.CertificateAuthorities.ConfigMapName != "" {
+			warnings = append(warnings, fmt.Sprintf(
+				"%s is ignored: it is only supported in the TLS options of the `%s` Service",
+				tlsPath.Child("certificateAuthorities"), lsv1alpha1.APIServiceShortName,
+			))
+		}
+		selfSigned := service.TLS.SelfSignedCertificate
+		if selfSigned == nil || len(selfSigned.SubjectAlternativeNames) == 0 {
+			continue
+		}
+		sansPath := tlsPath.Child("selfSignedCertificate", "subjectAltNames")
+		switch {
+		case selfSigned.Disabled:
+			warnings = append(warnings, fmt.Sprintf(
+				"%s is ignored: the self-signed certificate is disabled for this Service",
+				sansPath,
+			))
+		case apiCustomCert:
+			warnings = append(warnings, fmt.Sprintf(
+				// kept under 256 characters, the length at which the API server may truncate a warning
+				"%s is used only if the `tls.certificate` Secret of the `%s` Service contains a CA (`ca.crt`, `ca.key`). "+
+					"It is ignored if this Secret contains a certificate (`tls.crt`, `tls.key`)",
+				sansPath, lsv1alpha1.APIServiceShortName,
+			))
+		}
+	}
+	return warnings
 }
 
 func checkESRefsNamed(l *lsv1alpha1.Logstash) field.ErrorList {
