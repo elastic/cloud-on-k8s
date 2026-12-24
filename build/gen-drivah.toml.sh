@@ -27,10 +27,47 @@ SNAPSHOT=true
 GO_TAGS=${GO_TAGS-release}
 LICENSE_PUBKEY=license.key
 
+# Remote queried to list the release tags.
+GIT_REMOTE=${GIT_REMOTE:-origin}
+
+# Reads versions (X.Y.Z) from stdin, one per line, and prints the highest one.
+highest_version() {
+    sort -t. -k1,1n -k2,2n -k3,3n | tail -n1
+}
+
+# Prints the highest final release version (X.Y.Z, without 'v' prefix) that is tagged in the remote repository.
+# The build candidate and pre-release tags (e.g. v1.2.3-bc1) are not final releases.
+# Fails if the tags cannot be listed or if there is no final release tag.
+highest_released_version() {
+    local refs highest
+    refs=$(retry git ls-remote --tags --refs "$GIT_REMOTE") || return 1
+    # the versions are sorted here and not by git, which sorts the tags with a 'v' prefix apart from the others
+    highest=$(sed -nE 's|^.*refs/tags/v?([0-9]+\.[0-9]+\.[0-9]+)$|\1|p' <<< "$refs" | highest_version)
+    if [[ -z "$highest" ]]; then
+        echo "error: no final release tag found in the remote '$GIT_REMOTE'" >&2
+        return 1
+    fi
+    echo "$highest"
+}
+
+# Prints the floating tag that follows the most recent build of the current trigger.
+# Prints nothing for a final release that is lower than the highest released version (e.g. a
+# patch release of a previous minor), so that it does not take the 'latest' tag over.
+# Fails if the release tags cannot be listed, rather than guessing.
 latest_stable_tag() {
+    local highest
     case "${TRIGGER:-}" in
         merge-xyz) echo next-release-latest ;;
         tag-bc)    echo bc-latest ;;
+        tag-final)
+            highest=$(highest_released_version) || return 1
+            # 'latest' unless a higher version is already released
+            if [[ "$(printf '%s\n' "$highest" "$IMAGE_TAG" | highest_version)" == "$IMAGE_TAG" ]]; then
+                echo latest
+            else
+                echo "# -- skip the 'latest' tag: $IMAGE_TAG is lower than the highest released version ($highest)" >&2
+            fi
+        ;;
         *)         echo latest ;;
     esac
 }
@@ -43,18 +80,19 @@ generate_drivah_config() {
     local make_build_recipe=$5
     local image_target=$6
 
+    local additional_tags=""
     # add 'stable' tag without sha1 for snapshots
     if [[ "$tag" =~ "SNAPSHOT" ]]; then
-        snapshot_stable_tag="${tag/-$SHA1/}"
-        additional_tags=",\"${snapshot_stable_tag}-${ARCH}\",\"$(latest_stable_tag)-${ARCH}\""
-    else
-        additional_tags=",\"$(latest_stable_tag)-${ARCH}\""
+        additional_tags+=",\"${tag/-$SHA1/}-${ARCH}\""
+    fi
+    if [[ -n "$LATEST_STABLE_TAG" ]]; then
+        additional_tags+=",\"${LATEST_STABLE_TAG}-${ARCH}\""
     fi
 
 cat <<END
 [container.image]
 names = ["${name}"]
-tags = ["${tag}-${ARCH}"${additional_tags:-}]
+tags = ["${tag}-${ARCH}"${additional_tags}]
 build_context = "../../"
 
 [container.image.build_args]
@@ -81,6 +119,9 @@ main() {
     if [[ "$IMAGE_TAG"  =~ $tag_pattern ]]; then
         SNAPSHOT=false
     fi
+
+    # computed once: it requires a call to the remote repository for final releases
+    LATEST_STABLE_TAG=$(latest_stable_tag)
 
     # delete only dirs
     find "$HERE" -maxdepth 1 -mindepth 1 -type d -exec rm -rf '{}' \;
@@ -123,9 +164,10 @@ main() {
             make_build_recipe='go-build-fips'
         fi
 
-        # write the image name with the latest stable tag (except the 'dev' flavor) for CVE scan
+        # write the image name with the latest stable tag (except the 'dev' flavor) for CVE scan,
+        # or with the image tag when the latest stable tag is not pushed
         if [[ ! "$flavor" =~ -dev ]]; then
-            echo "$name:$(latest_stable_tag)" >> images-to-scan.txt
+            echo "$name:${LATEST_STABLE_TAG:-$tag}" >> images-to-scan.txt
         fi
 
         # write the image name for signing (using the multi-arch manifest)
