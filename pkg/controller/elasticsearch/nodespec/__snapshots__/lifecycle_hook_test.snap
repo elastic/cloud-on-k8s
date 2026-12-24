@@ -168,7 +168,7 @@ then
 fi
 
 # check if there is an ongoing shutdown request
-if ! request -X GET "${ES_URL}/_nodes/${NODE_ID}/shutdown" "${BASIC_AUTH[@]}" "${CLIENT_CERT[@]}"
+if ! retry "$retries_count" request -X GET "${ES_URL}/_nodes/${NODE_ID}/shutdown" "${BASIC_AUTH[@]}" "${CLIENT_CERT[@]}"
 then
   error_exit "failed to retrieve shutdown status"
 fi
