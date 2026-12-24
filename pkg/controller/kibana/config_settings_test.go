@@ -1018,6 +1018,30 @@ func Test_injectFleetOutputCertificateAuthorities(t *testing.T) {
 			wantCAs: nil,
 		},
 		{
+			name: "injects CA into output targeting <name>.<namespace> of the Service",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{"https://es.default:9200/foo"},
+					},
+				},
+			}),
+			wantCAs: []string{wantCA},
+		},
+		{
+			name: "skips output targeting the cluster domain name of the Service",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{"https://es.default.svc.cluster.local:9200"},
+					},
+				},
+			}),
+			wantCAs: nil,
+		},
+		{
 			name: "skips output with non-matching URL",
 			cfg: settings.MustCanonicalConfig(map[string]any{
 				"xpack.fleet.outputs": []any{
