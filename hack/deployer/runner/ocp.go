@@ -516,9 +516,7 @@ func (d *OCPDriver) authUserADC() error {
 	if err := bucket.ValidateShellArg(d.plan.Ocp.GCloudProject, "GCP project"); err != nil {
 		return err
 	}
-	if err := validateActiveUserGCloudAccount(); err != nil {
-		return err
-	}
+	// The active gcloud account is validated as a user account by authToGCP.
 	adcPath := hostADCPath()
 	adc, err := ensureGCloudADC(adcPath, d.plan.Ocp.GCloudProject)
 	if err != nil {
@@ -1279,32 +1277,6 @@ func ensureGCloudADC(adcPath string, project string) (adcInfo, error) {
 		adc.QuotaProjectID = project
 	}
 	return adc, nil
-}
-
-func validateActiveUserGCloudAccount() error {
-	activeAccount, err := exec.NewCommand(`gcloud auth list --filter=status:ACTIVE "--format=value(account)"`).StdoutOnly().WithoutStreaming().Output()
-	if err != nil {
-		return err
-	}
-	return validateUserGCloudAccount(strings.TrimSpace(activeAccount))
-}
-
-func validateUserGCloudAccount(account string) error {
-	if account == "" {
-		return errors.New(
-			"no active gcloud account, but this plan requires user authentication; " +
-				"select your personal account with `gcloud config set account <your-email>` or run `gcloud auth login`",
-		)
-	}
-	if strings.HasSuffix(account, ".gserviceaccount.com") {
-		return fmt.Errorf(
-			"active gcloud account is service account %q, but this plan requires user authentication; "+
-				"switch to your personal account (`gcloud config set account <your-email>` or `gcloud auth login`) "+
-				"and optionally revoke the service account (`gcloud auth revoke %s`)",
-			account, account,
-		)
-	}
-	return nil
 }
 
 // validateUserADCCredentials verifies upfront that openshift-install will receive credentials

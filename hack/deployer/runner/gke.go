@@ -626,9 +626,7 @@ func (d *GKEDriver) GetCredentials() error {
 	if d.plan.Gke.GCloudProject == "" {
 		return fmt.Errorf("while retrieving google cloud project: missing key %s", GoogleCloudProjectCtxKey)
 	}
-	// If there's no authenticated user, or the authenticated user doesn't exist in the configured project
-	// then we need to authenticate to GCP.
-	if len(out) == 0 || (len(out) > 0 && !strings.Contains(out[0], d.plan.Gke.GCloudProject)) {
+	if needsGCPAuth(d.plan.ServiceAccount, out, d.plan.Gke.GCloudProject) {
 		if err := authToGCP(
 			d.vaultClient, GKEVaultPath,
 			d.plan.ServiceAccount, false, d.plan.Gke.GCloudProject,
@@ -638,6 +636,16 @@ func (d *GKEDriver) GetCredentials() error {
 	}
 	log.Println("Getting credentials...")
 	return getCredentialsFromClusters(d.clusters)
+}
+
+// needsGCPAuth reports whether GetCredentials must authenticate to GCP before retrieving cluster credentials.
+// User-auth plans always authenticate, so that authToGCP can reject a service account as the active gcloud account.
+// Service account plans skip authentication when the active account already belongs to the configured project.
+func needsGCPAuth(asServiceAccount bool, activeAccounts []string, gCloudProject string) bool {
+	if !asServiceAccount {
+		return true
+	}
+	return len(activeAccounts) == 0 || !strings.Contains(activeAccounts[0], gCloudProject)
 }
 
 func getCredentialsFromClusters(clusters []clusterContext) error {

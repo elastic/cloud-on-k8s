@@ -10,6 +10,7 @@ Deployer is the provisioning tool that aims to be the interface to multiple Kube
 
   * Install [Google Cloud SDK](https://cloud.google.com/sdk/install)
   * Make sure that container registry authentication is correctly configured as described [here](https://cloud.google.com/container-registry/docs/advanced-authentication)
+  * Log in with your personal account (`gcloud auth login`) and make it the active account. The `gke-dev` and `gke-autopilot-dev` plans reject service accounts.
   * Set `GCLOUD_PROJECT` to the name of the GCloud project you wish to use
   * (optional) Set `CLOUDSDK_CONFIG` to a directory which should be used for gcloud SDK if you don't want to have the default one overwritten.
   * Run from the [project root](/):
