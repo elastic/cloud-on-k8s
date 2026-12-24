@@ -9,14 +9,14 @@ import (
 	"strings"
 )
 
-// SameURL returns true when both URLs have the same scheme, hostname and port, ignoring the case of the scheme and
+// SameEndpoint returns true when both URLs have the same scheme, hostname and port, ignoring the case of the scheme and
 // hostname, an explicit default port, and the path. URLs that cannot be parsed, or that have no scheme or hostname,
 // never match.
 //
 // <name>.<namespace> also matches <name>.<namespace>.svc, in either URL. The other aliases of a Kubernetes Service
 // hostname do not: <name>.<namespace>.svc.cluster.local, as the cluster domain is configurable, and <name> alone, as it
 // resolves in the namespace of the caller.
-func SameURL(a, b string) bool {
+func SameEndpoint(a, b string) bool {
 	ua, ok := parseEndpoint(a)
 	if !ok {
 		return false

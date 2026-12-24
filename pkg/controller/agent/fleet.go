@@ -350,14 +350,14 @@ func (f fleetAPI) elasticsearchOutputs(ctx context.Context, policyID, esURL stri
 	return result, nil
 }
 
-// targetsURL returns true when all the hosts are esURL (see net.SameURL). For an Elasticsearch managed by ECK, the
+// targetsURL returns true when all the hosts are esURL (see net.SameEndpoint). For an Elasticsearch managed by ECK, the
 // matching hosts are names its HTTP certificate is valid for, so the mounted CA verifies them.
 func targetsURL(hosts []string, esURL string) bool {
 	if len(hosts) == 0 || esURL == "" {
 		return false
 	}
 	return !slices.ContainsFunc(hosts, func(host string) bool {
-		return !net.SameURL(host, esURL)
+		return !net.SameEndpoint(host, esURL)
 	})
 }
 

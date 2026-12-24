@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSameURL(t *testing.T) {
+func TestSameEndpoint(t *testing.T) {
 	const svcURL = "https://es-es-http.ns.svc:9200"
 	tests := []struct {
 		name string
@@ -51,7 +51,7 @@ func TestSameURL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, SameURL(tt.a, tt.b))
+			require.Equal(t, tt.want, SameEndpoint(tt.a, tt.b))
 		})
 	}
 }

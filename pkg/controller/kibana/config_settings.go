@@ -505,7 +505,7 @@ func outputHostsContain(output *ucfg.Config, esURL string) bool {
 		if err != nil {
 			continue
 		}
-		if net.SameURL(host, esURL) {
+		if net.SameEndpoint(host, esURL) {
 			return true
 		}
 	}
