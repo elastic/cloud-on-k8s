@@ -326,10 +326,10 @@ func (f fleetAPI) elasticsearchOutputs(ctx context.Context, policyID, esURL stri
 		if !isElasticsearchOutputType(output.Type) {
 			continue
 		}
-		if output.reloadDisabled() {
+		if output.Settings.reloadDisabled() {
 			result.ReloadDisabled = true
 		}
-		if output.caTrustSet() || !output.targetsURL(esURL) {
+		if output.Settings.caTrustSet() || !output.targetsURL(esURL) {
 			continue
 		}
 		result.CAKeys = append(result.CAKeys, key)

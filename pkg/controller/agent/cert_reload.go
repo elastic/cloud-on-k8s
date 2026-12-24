@@ -128,43 +128,45 @@ func (c cloudIDConfig) set() bool {
 	return c.CloudID != "" || c.Cloud.ID != ""
 }
 
-// OutputSettings holds the settings of an Elasticsearch output that matter to ECK, in the user config and in the
-// compiled agent policy. It is exported, as the config library only unpacks exported embedded types.
-type OutputSettings struct {
+// outputSettings holds the settings of an Elasticsearch output that matter to ECK, in the user config and in the
+// compiled agent policy.
+type outputSettings struct {
 	Hosts []string      `config:"hosts"`
 	Cloud cloudIDConfig `config:",inline"`
 	SSL   outputSSL     `config:"ssl"`
 	OTel  otelOverride  `config:"otel"`
 }
 
-func (o OutputSettings) reloadDisabled() bool {
+func (o outputSettings) reloadDisabled() bool {
 	return o.SSL.Reload.reloadDisabled() || o.OTel.ssl().Reload.reloadDisabled() || o.OTel.Exporter.Auth != nil
 }
 
-func (o OutputSettings) caTrustSet() bool {
+func (o outputSettings) caTrustSet() bool {
 	return o.SSL.caTrustSet() || o.OTel.ssl().caTrustSet()
 }
 
 // userOutput holds the settings of an output of the user config.
 type userOutput struct {
-	OutputSettings `config:",inline"`
+	Settings outputSettings `config:",inline"`
 }
 
 // targetsURL returns true when the output is not redirected away from esURL. An output without hosts keeps the hosts
 // of the Fleet one.
 func (o userOutput) targetsURL(esURL string) bool {
-	return !o.Cloud.set() && (len(o.Hosts) == 0 || targetsURL(o.Hosts, esURL)) && o.OTel.targetsURL(esURL)
+	s := o.Settings
+	return !s.Cloud.set() && (len(s.Hosts) == 0 || targetsURL(s.Hosts, esURL)) && s.OTel.targetsURL(esURL)
 }
 
 // policyOutput holds the settings of an output of the compiled agent policy.
 type policyOutput struct {
-	Type           string `config:"type"`
-	OutputSettings `config:",inline"`
+	Type     string         `config:"type"`
+	Settings outputSettings `config:",inline"`
 }
 
 // targetsURL returns true when all the hosts of the output are esURL.
 func (o policyOutput) targetsURL(esURL string) bool {
-	return !o.Cloud.set() && targetsURL(o.Hosts, esURL) && o.OTel.targetsURL(esURL)
+	s := o.Settings
+	return !s.Cloud.set() && targetsURL(s.Hosts, esURL) && s.OTel.targetsURL(esURL)
 }
 
 // isElasticsearchOutputType returns true for the types of the Elasticsearch outputs of the compiled agent policy. The
@@ -238,7 +240,7 @@ func certHotReloadEnabled(params Params, userConfig *settings.CanonicalConfig) b
 		return false
 	}
 	for _, output := range cfg.Outputs {
-		if output.reloadDisabled() {
+		if output.Settings.reloadDisabled() {
 			return false
 		}
 	}
@@ -333,7 +335,7 @@ func fleetOutputOverrideKeys(outputKeys []string, esURL string, userConfig *sett
 	}
 	return slices.DeleteFunc(slices.Clone(outputKeys), func(key string) bool {
 		output := cfg.Outputs[key]
-		return output.caTrustSet() || !output.targetsURL(esURL)
+		return output.Settings.caTrustSet() || !output.targetsURL(esURL)
 	}), nil
 }
 
