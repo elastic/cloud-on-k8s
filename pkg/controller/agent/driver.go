@@ -286,8 +286,9 @@ func internalReconcile(params Params) (*reconciler.Results, agentv1alpha1.AgentS
 		return results.WithError(err), params.Status
 	}
 	podResults, status := reconcilePodVehicle(params, podTemplate)
-	if params.fleetOutputs.PolicyID != "" {
-		// the Fleet outputs are not watched: check them periodically, without marking the reconciliation as incomplete
+	if lookupOutputs {
+		// the Fleet outputs are not watched: check them periodically, without marking the reconciliation as incomplete.
+		// This also retries a lookup the Kibana user was not allowed to make.
 		podResults.WithReconciliationState(reconciler.RequeueAfter(fleetOutputsRefreshPeriod).ReconciliationComplete())
 	}
 	return results.WithResults(podResults), status

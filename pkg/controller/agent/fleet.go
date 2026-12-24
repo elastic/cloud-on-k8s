@@ -485,6 +485,14 @@ func maybeReconcileFleetEnrollment(params Params, lookupOutputs bool, esURL stri
 		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonDelayed, events.EventActionPolicyRetrieval, message)
 		result.WithRequeue()
 		return token, fleetOutputs{}
+	case commonhttp.IsForbidden(err):
+		// the Kibana user can enroll but not read the compiled policy: keep the trust script and roll the Pods on
+		// rotation, until a refresh of the outputs succeeds
+		message := fmt.Sprintf("ECK cannot read agent policy %s from Fleet, certificate reloading is considered disabled: "+
+			"the Kibana user needs read access to Fleet agent policies and integrations. %s", token.PolicyID, err.Error())
+		log.Info(message)
+		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionPolicyRetrieval, message)
+		return token, fleetOutputs{ReloadDisabled: true}
 	case commonhttp.IsNotFound(err):
 		message := fmt.Sprintf("ECK cannot read agent policy %s from Fleet. This is likely a mis-configuration. %s", token.PolicyID, err.Error())
 		log.Info(message)

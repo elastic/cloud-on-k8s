@@ -879,6 +879,8 @@ func Test_maybeReconcileFleetEnrollment_outputsLookupErrors(t *testing.T) {
 		name string
 		// policyNotFound is true when Fleet does not find the agent policy, otherwise its current revision is not deployed
 		policyNotFound bool
+		// fullPolicyForbidden is true when the Kibana user is not allowed to read the compiled agent policy
+		fullPolicyForbidden bool
 		// cachedRevision is the revision of the outputs stored by a previous reconciliation, none if zero
 		cachedRevision int
 		wantRequeue    bool
@@ -902,6 +904,14 @@ func Test_maybeReconcileFleetEnrollment_outputsLookupErrors(t *testing.T) {
 			wantRequeue:    true,
 			wantEvents:     []string{"Warning Unexpected ECK cannot read agent policy p from Fleet. This is likely a mis-configuration."},
 		},
+		{
+			// the Agent rolls on rotation until the outputs can be looked up, which the periodic refresh retries
+			name:                "compiled agent policy forbidden: disable certificate reloading",
+			fullPolicyForbidden: true,
+			wantEvents: []string{"Warning Validation ECK cannot read agent policy p from Fleet, certificate reloading is considered disabled: " +
+				"the Kibana user needs read access to Fleet agent policies and integrations."},
+			wantOutputs: fleetOutputs{ReloadDisabled: true},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -915,8 +925,14 @@ func Test_maybeReconcileFleetEnrollment_outputsLookupErrors(t *testing.T) {
 						return
 					}
 					_, _ = io.WriteString(w, `{"item":{"id":"p","revision":3}}`)
-				default:
+				case "/api/fleet/agent_policies/p/full":
+					if tt.fullPolicyForbidden {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
 					// the current revision of the policy is not deployed
+					w.WriteHeader(http.StatusNotFound)
+				default:
 					w.WriteHeader(http.StatusNotFound)
 				}
 			}))
