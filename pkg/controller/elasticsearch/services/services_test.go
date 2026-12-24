@@ -281,6 +281,73 @@ func TestNewTransportService(t *testing.T) {
 	}
 }
 
+func TestNewMasterDiscoveryService(t *testing.T) {
+	want := corev1.Service{
+		Name:      "elasticsearch-test-master-discovery",
+		Namespace: "test",
+		Labels: map[string]string{
+			label.ClusterNameLabelName: "elasticsearch-test",
+			commonv1.TypeLabelName:     label.Type,
+		},
+		Spec: corev1.ServiceSpec{
+			PublishNotReadyAddresses: true,
+			ClusterIP:                "None",
+			Type:                     corev1.ServiceTypeClusterIP,
+			Ports: []corev1.ServicePort{
+				{
+					Name:     "tls-transport",
+					Protocol: corev1.ProtocolTCP,
+					Port:     network.TransportPort,
+				},
+			},
+			Selector: map[string]string{
+				label.ClusterNameLabelName:             "elasticsearch-test",
+				commonv1.TypeLabelName:                 label.Type,
+				string(label.NodeTypesMasterLabelName): "true",
+			},
+		},
+	}
+	tests := []struct {
+		name         string
+		transportCfg esv1.TransportConfig
+	}{
+		{
+			name: "Headless service which selects the master nodes",
+		},
+		{
+			name: "Does not inherit the user provided transport service template",
+			transportCfg: esv1.TransportConfig{
+				Service: commonv1.ServiceTemplate{
+					ObjectMeta: metav1.ObjectMeta{
+						Annotations: map[string]string{
+							"my-custom": "annotation",
+						},
+					},
+					Spec: corev1.ServiceSpec{
+						Type: corev1.ServiceTypeLoadBalancer,
+					},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := esv1.Elasticsearch{
+				Name:      "elasticsearch-test",
+				Namespace: "test",
+				Spec: esv1.ElasticsearchSpec{
+					Transport: tt.transportCfg,
+				},
+			}
+			meta := metadata.Propagate(&es, metadata.Metadata{Labels: es.GetIdentityLabels()})
+			got := NewMasterDiscoveryService(es, meta)
+			require.Nil(t, deep.Equal(*got, want))
+			// the selector must not leak into the labels shared with the other resources
+			require.NotContains(t, meta.Labels, string(label.NodeTypesMasterLabelName))
+		})
+	}
+}
+
 func mkRemoteClusterService() corev1.Service {
 	return corev1.Service{
 		Name:      "elasticsearch-test-es-remote-cluster",

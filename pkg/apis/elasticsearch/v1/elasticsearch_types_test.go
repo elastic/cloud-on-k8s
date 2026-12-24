@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
@@ -564,4 +566,256 @@ func Test_AssociationConfs(t *testing.T) {
 		assert.NoError(t, err)
 	}
 	assert.Equal(t, 2, len(esMon.AssocConfs))
+}
+
+func TestElasticsearch_ResolveSeedHostMode(t *testing.T) {
+	nodeSetWithSpec := func(name string, spec corev1.PodSpec) NodeSet {
+		return NodeSet{Name: name, PodTemplate: corev1.PodTemplateSpec{Spec: spec}}
+	}
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		nodeSets    []NodeSet
+		want        SeedHostMode
+		wantIsSet   bool
+	}{
+		{
+			name: "no annotation: default mode",
+			want: SeedHostModeDNS,
+		},
+		{
+			name:        "another annotation: default mode",
+			annotations: map[string]string{"foo": "bar"},
+			want:        SeedHostModeDNS,
+		},
+		{
+			name:        "dns",
+			annotations: map[string]string{SeedHostsModeAnnotation: "dns"},
+			want:        SeedHostModeDNS,
+			wantIsSet:   true,
+		},
+		{
+			name:        "ips",
+			annotations: map[string]string{SeedHostsModeAnnotation: "ips"},
+			want:        SeedHostModeIPs,
+			wantIsSet:   true,
+		},
+		{
+			name:        "empty value: default mode",
+			annotations: map[string]string{SeedHostsModeAnnotation: ""},
+			want:        SeedHostModeDNS,
+		},
+		{
+			name:        "unknown value: default mode",
+			annotations: map[string]string{SeedHostsModeAnnotation: "hostnames"},
+			want:        SeedHostModeDNS,
+		},
+		{
+			name:        "values are case sensitive: default mode",
+			annotations: map[string]string{SeedHostsModeAnnotation: "IPS"},
+			want:        SeedHostModeDNS,
+		},
+		{
+			name: "no annotation, all the nodeSets use the cluster DNS: default mode",
+			nodeSets: []NodeSet{
+				nodeSetWithSpec("masters", corev1.PodSpec{}),
+				nodeSetWithSpec("data", corev1.PodSpec{HostNetwork: true, DNSPolicy: corev1.DNSClusterFirstWithHostNet}),
+			},
+			want: SeedHostModeDNS,
+		},
+		{
+			name: "no annotation, the master nodeSet does not use the cluster DNS: ips",
+			nodeSets: []NodeSet{
+				nodeSetWithSpec("masters", corev1.PodSpec{HostNetwork: true}),
+				nodeSetWithSpec("data", corev1.PodSpec{}),
+			},
+			want: SeedHostModeIPs,
+		},
+		{
+			name: "no annotation, a non-master nodeSet does not use the cluster DNS: ips",
+			nodeSets: []NodeSet{
+				nodeSetWithSpec("masters", corev1.PodSpec{}),
+				nodeSetWithSpec("data", corev1.PodSpec{DNSPolicy: corev1.DNSDefault}),
+			},
+			want: SeedHostModeIPs,
+		},
+		{
+			name:        "unknown value, a nodeSet does not use the cluster DNS: ips",
+			annotations: map[string]string{SeedHostsModeAnnotation: "hostnames"},
+			nodeSets:    []NodeSet{nodeSetWithSpec("masters", corev1.PodSpec{DNSPolicy: corev1.DNSNone})},
+			want:        SeedHostModeIPs,
+		},
+		{
+			name:        "dns takes precedence over the nodeSets which do not use the cluster DNS",
+			annotations: map[string]string{SeedHostsModeAnnotation: "dns"},
+			nodeSets:    []NodeSet{nodeSetWithSpec("masters", corev1.PodSpec{HostNetwork: true})},
+			want:        SeedHostModeDNS,
+			wantIsSet:   true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := Elasticsearch{
+				Annotations: tt.annotations,
+				Spec:        ElasticsearchSpec{NodeSets: tt.nodeSets},
+			}
+			assert.Equal(t, tt.want, es.ResolveSeedHostMode())
+
+			fromAnnotation, isSet := es.SeedHostModeFromAnnotation()
+			assert.Equal(t, tt.wantIsSet, isSet)
+			if isSet {
+				assert.Equal(t, tt.want, fromAnnotation)
+			}
+		})
+	}
+}
+
+func TestPodUsesClusterDNS(t *testing.T) {
+	tests := []struct {
+		name string
+		spec corev1.PodSpec
+		want bool
+	}{
+		{
+			name: "default Pod spec",
+			spec: corev1.PodSpec{},
+			want: true,
+		},
+		{
+			name: "ClusterFirst",
+			spec: corev1.PodSpec{DNSPolicy: corev1.DNSClusterFirst},
+			want: true,
+		},
+		{
+			name: "host network without DNS policy falls back to the DNS configuration of the node",
+			spec: corev1.PodSpec{HostNetwork: true},
+			want: false,
+		},
+		{
+			name: "host network with ClusterFirst falls back to the DNS configuration of the node",
+			spec: corev1.PodSpec{HostNetwork: true, DNSPolicy: corev1.DNSClusterFirst},
+			want: false,
+		},
+		{
+			name: "host network with ClusterFirstWithHostNet",
+			spec: corev1.PodSpec{HostNetwork: true, DNSPolicy: corev1.DNSClusterFirstWithHostNet},
+			want: true,
+		},
+		{
+			name: "ClusterFirstWithHostNet without host network",
+			spec: corev1.PodSpec{DNSPolicy: corev1.DNSClusterFirstWithHostNet},
+			want: true,
+		},
+		{
+			name: "Default uses the DNS configuration of the node",
+			spec: corev1.PodSpec{DNSPolicy: corev1.DNSDefault},
+			want: false,
+		},
+		{
+			name: "None is assumed not to use the cluster DNS, whatever the DNS config",
+			spec: corev1.PodSpec{
+				DNSPolicy: corev1.DNSNone,
+				DNSConfig: &corev1.PodDNSConfig{Nameservers: []string{"10.96.0.10"}},
+			},
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, PodUsesClusterDNS(tt.spec))
+		})
+	}
+}
+
+func TestElasticsearch_ResolveSeedHostModeWithReason(t *testing.T) {
+	hostNetworkNodeSet := NodeSet{Name: "data", PodTemplate: corev1.PodTemplateSpec{Spec: corev1.PodSpec{HostNetwork: true}}}
+	userProvidedCerts := TransportConfig{TLS: TransportTLSOptions{SelfSignedCertificates: &SelfSignedTransportCertificates{Disabled: true}}}
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		nodeSets    []NodeSet
+		transport   TransportConfig
+		wantMode    SeedHostMode
+		wantReason  string
+	}{
+		{
+			name:       "default mode",
+			nodeSets:   []NodeSet{{Name: "masters"}},
+			wantMode:   SeedHostModeDNS,
+			wantReason: "default",
+		},
+		{
+			name:        "mode set with the annotation",
+			annotations: map[string]string{SeedHostsModeAnnotation: "ips"},
+			nodeSets:    []NodeSet{{Name: "masters"}},
+			wantMode:    SeedHostModeIPs,
+			wantReason:  "set with the annotation eck.k8s.elastic.co/seed-hosts-mode",
+		},
+		{
+			name:       "automatic fallback to the ips mode names the nodeSet and its DNS configuration",
+			nodeSets:   []NodeSet{{Name: "masters"}, hostNetworkNodeSet},
+			wantMode:   SeedHostModeIPs,
+			wantReason: `the Pods of the nodeSet data may not resolve the DNS name of the master discovery service (hostNetwork: true, dnsPolicy: "")`,
+		},
+		{
+			name:        "a nodeSet named as the suffix of the master discovery service does not change the mode",
+			annotations: map[string]string{SeedHostsModeAnnotation: "dns"},
+			nodeSets:    []NodeSet{{Name: "master-discovery"}},
+			wantMode:    SeedHostModeDNS,
+			wantReason:  "set with the annotation eck.k8s.elastic.co/seed-hosts-mode",
+		},
+		{
+			name:       "user-provided transport certificates: ips",
+			nodeSets:   []NodeSet{{Name: "masters"}},
+			transport:  userProvidedCerts,
+			wantMode:   SeedHostModeIPs,
+			wantReason: "the transport certificates are not issued by the operator, they may not have the DNS name of the master discovery service in their SANs",
+		},
+		{
+			name:        "dns annotation takes precedence over user-provided transport certificates",
+			annotations: map[string]string{SeedHostsModeAnnotation: "dns"},
+			nodeSets:    []NodeSet{{Name: "masters"}},
+			transport:   userProvidedCerts,
+			wantMode:    SeedHostModeDNS,
+			wantReason:  "set with the annotation eck.k8s.elastic.co/seed-hosts-mode",
+		},
+		{
+			name:       "self-signed transport certificates explicitly enabled: default mode",
+			nodeSets:   []NodeSet{{Name: "masters"}},
+			transport:  TransportConfig{TLS: TransportTLSOptions{SelfSignedCertificates: &SelfSignedTransportCertificates{}}},
+			wantMode:   SeedHostModeDNS,
+			wantReason: "default",
+		},
+		{
+			name:        "unsupported annotation value is not reported as set with the annotation",
+			annotations: map[string]string{SeedHostsModeAnnotation: "IPs"},
+			nodeSets:    []NodeSet{{Name: "masters"}},
+			wantMode:    SeedHostModeDNS,
+			wantReason:  "default",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := Elasticsearch{
+				Annotations: tt.annotations,
+				Spec:        ElasticsearchSpec{NodeSets: tt.nodeSets, Transport: tt.transport},
+			}
+			mode, reason := es.ResolveSeedHostModeWithReason()
+			assert.Equal(t, tt.wantMode, mode)
+			assert.Equal(t, tt.wantReason, reason)
+		})
+	}
+}
+
+// TestMasterDiscoveryService_NoNodeSetNameConflict checks that the master discovery service cannot have the name of
+// a StatefulSet, which is also the name of the headless service of a nodeSet, whatever the name of the nodeSet.
+func TestMasterDiscoveryService_NoNodeSetNameConflict(t *testing.T) {
+	const esName = "es"
+	svcName := MasterDiscoveryService(esName)
+	assert.Equal(t, "es-master-discovery", svcName)
+	// all the StatefulSets of the cluster share this prefix
+	assert.False(t, strings.HasPrefix(svcName, StatefulSet(esName, "")))
+	for _, nodeSetName := range []string{"master-discovery", "discovery", "master", "es-master-discovery"} {
+		assert.NotEqual(t, svcName, StatefulSet(esName, nodeSetName))
+	}
 }

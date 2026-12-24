@@ -6,6 +6,7 @@ package settings
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"reflect"
 	"sort"
@@ -39,8 +40,41 @@ func Quorum(nMasters int) int {
 	return (nMasters / 2) + 1
 }
 
-// UpdateSeedHostsConfigMap updates the config map that contains the seed hosts. It returns true if a reconcile
-// iteration should be triggered later because some pods don't have an IP yet.
+// masterDiscoveryServiceHost returns the hostname and the port that resolve to the transport endpoints of the
+// master-eligible nodes of the given cluster, through the master discovery headless service.
+// It is not built in the services package, which cannot be imported from here without an import cycle.
+func masterDiscoveryServiceHost(es esv1.Elasticsearch) string {
+	return net.JoinHostPort(
+		esv1.MasterDiscoveryService(es.Name)+"."+es.Namespace+".svc",
+		strconv.Itoa(network.TransportPort),
+	)
+}
+
+// resolveSeedHostMode returns the seed host mode of the cluster, see esv1.Elasticsearch.ResolveSeedHostMode.
+// In addition to the Pod templates of the nodeSets, it inspects the existing Pods: they may not have been updated yet
+// to match the current Pod template, in which case they may still not be able to resolve the DNS name of the master
+// discovery service. As for the Pod templates, the mode set by the user with an annotation takes precedence.
+// The mode is returned along with a short description of why it is selected, to be reported in the logs.
+func resolveSeedHostMode(es esv1.Elasticsearch, pods []corev1.Pod) (esv1.SeedHostMode, string) {
+	mode, reason := es.ResolveSeedHostModeWithReason()
+	// a mode other than the default one is either set by the user or enforced: there is nothing more to inspect
+	if _, isSet := es.SeedHostModeFromAnnotation(); isSet || mode != esv1.SeedHostModeDNS {
+		return mode, reason
+	}
+	for _, pod := range pods {
+		if !esv1.PodUsesClusterDNS(pod.Spec) {
+			return esv1.SeedHostModeIPs, fmt.Sprintf(
+				"the Pod %s may not resolve the DNS name of the master discovery service (hostNetwork: %t, dnsPolicy: %q)",
+				pod.Name, pod.Spec.HostNetwork, pod.Spec.DNSPolicy,
+			)
+		}
+	}
+	return mode, reason
+}
+
+// UpdateSeedHostsConfigMap updates the config map that contains the seed hosts.
+// Depending on the seed host mode of the cluster (see resolveSeedHostMode), the seed hosts are either the DNS name
+// of the master discovery headless service, or the IPs of the current master-eligible Pods.
 func UpdateSeedHostsConfigMap(
 	ctx context.Context,
 	c k8s.Client,
@@ -52,31 +86,36 @@ func UpdateSeedHostsConfigMap(
 	defer span.End()
 	log := ulog.FromContext(ctx)
 
-	// Get the masters from the pods
-	var masters []corev1.Pod
-	for _, p := range pods {
-		if label.IsMasterNode(p) {
-			masters = append(masters, p)
+	mode, modeReason := resolveSeedHostMode(es, pods)
+	if value, isSet := es.Annotations[esv1.SeedHostsModeAnnotation]; isSet {
+		if _, isSupported := es.SeedHostModeFromAnnotation(); !isSupported {
+			// Rejected by the validation of the Elasticsearch resource, which may however be disabled.
+			log.Info("Ignoring unsupported seed hosts mode annotation value",
+				"namespace", es.Namespace, "es_name", es.Name,
+				"annotation", esv1.SeedHostsModeAnnotation, "value", value, "supported_values", esv1.SupportedSeedHostModes,
+				"seed_hosts_mode", mode, "seed_hosts_mode_reason", modeReason)
 		}
 	}
-
-	// Create an array with the pod IP of the current master nodes
+	log.V(1).Info("Resolved seed hosts mode",
+		"namespace", es.Namespace, "es_name", es.Name, "seed_hosts_mode", mode, "seed_hosts_mode_reason", modeReason)
 	var seedHosts []string
-	for _, master := range masters {
-		if len(master.Status.PodIP) > 0 { // do not add pod with no IPs
-			seedHosts = append(
-				seedHosts,
-				net.JoinHostPort(master.Status.PodIP, strconv.Itoa(network.TransportPort)),
-			)
+	switch mode {
+	case esv1.SeedHostModeDNS:
+		// Kubernetes keeps the DNS records of the service up to date, so the master nodes can be discovered even if
+		// the operator is not running.
+		seedHosts = []string{masterDiscoveryServiceHost(es)}
+	default:
+		// Create an array with the pod IP of the current master nodes
+		for _, p := range pods {
+			// do not add pod with no IPs
+			if label.IsMasterNode(p) && len(p.Status.PodIP) > 0 {
+				seedHosts = append(seedHosts, net.JoinHostPort(p.Status.PodIP, strconv.Itoa(network.TransportPort)))
+			}
 		}
-	}
-
-	var hosts string
-	if seedHosts != nil {
 		// avoid unnecessary config map updates due to changing order of seed hosts
 		sort.Strings(seedHosts)
-		hosts = strings.Join(seedHosts, "\n")
 	}
+	hosts := strings.Join(seedHosts, "\n")
 
 	cmMeta := meta.CloneWithLabel(commonv1.RestrictWatchedResourcesLabelName, commonv1.RestrictWatchedResourcesLabelValue)
 
@@ -111,11 +150,17 @@ func UpdateSeedHostsConfigMap(
 				reconciled.Data = expected.Data
 			},
 			PreCreate: func() error {
-				log.Info("Creating seed hosts", "namespace", es.Namespace, "es_name", es.Name, "hosts", seedHosts)
+				log.Info("Creating seed hosts", "namespace", es.Namespace, "es_name", es.Name, "hosts", seedHosts,
+					"seed_hosts_mode", mode, "seed_hosts_mode_reason", modeReason)
 				return nil
 			},
 			PostUpdate: func() {
-				log.Info("Seed hosts updated", "namespace", es.Namespace, "es_name", es.Name, "hosts", seedHosts)
+				log.Info("Seed hosts updated", "namespace", es.Namespace, "es_name", es.Name, "hosts", seedHosts,
+					"seed_hosts_mode", mode, "seed_hosts_mode_reason", modeReason)
+				if mode == esv1.SeedHostModeDNS {
+					// The DNS name does not change: there is no new IP to propagate quickly to the Pods.
+					return
+				}
 				annotation.MarkPodsAsUpdated(ctx, c,
 					client.InNamespace(es.Namespace),
 					label.NewLabelSelectorForElasticsearch(es))

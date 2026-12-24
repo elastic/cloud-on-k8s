@@ -2067,3 +2067,54 @@ func Test_validPlugins(t *testing.T) {
 		})
 	}
 }
+
+func Test_validSeedHostsMode(t *testing.T) {
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		nodeSets    []esv1.NodeSet
+		wantErr     string
+	}{
+		{name: "no annotation: OK"},
+		{
+			name:        "dns, a nodeSet is named as the suffix of the master discovery service: OK",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "dns"},
+			nodeSets:    []esv1.NodeSet{{Name: "masters"}, {Name: "master-discovery"}},
+		},
+		{name: "another annotation: OK", annotations: map[string]string{"foo": "bar"}},
+		{name: "dns: OK", annotations: map[string]string{esv1.SeedHostsModeAnnotation: "dns"}},
+		{name: "ips: OK", annotations: map[string]string{esv1.SeedHostsModeAnnotation: "ips"}},
+		{
+			name:        "unknown value: FAIL",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "ip"},
+			wantErr:     `metadata.annotations[eck.k8s.elastic.co/seed-hosts-mode]: Unsupported value: "ip": supported values: "dns", "ips"`,
+		},
+		{
+			name:        "values are case sensitive: FAIL",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "IPs"},
+			wantErr:     `Unsupported value: "IPs"`,
+		},
+		{
+			name:        "values are not trimmed: FAIL",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: "ips "},
+			wantErr:     `Unsupported value: "ips "`,
+		},
+		{
+			name:        "empty value: FAIL",
+			annotations: map[string]string{esv1.SeedHostsModeAnnotation: ""},
+			wantErr:     `Unsupported value: ""`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := esv1.Elasticsearch{Name: "es", Namespace: "ns", Annotations: tt.annotations, Spec: esv1.ElasticsearchSpec{NodeSets: tt.nodeSets}}
+			errs := validSeedHostsMode(es)
+			if tt.wantErr == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1)
+			require.Contains(t, errs[0].Error(), tt.wantErr)
+		})
+	}
+}

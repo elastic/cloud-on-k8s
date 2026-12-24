@@ -47,6 +47,7 @@ func (b Builder) CheckK8sTestSteps(k *test.K8sClient) test.StepList {
 		CheckESVersion(b, k),
 		CheckServices(b, k),
 		CheckServicesEndpoints(b, k),
+		CheckSeedHosts(b, k),
 		CheckSecrets(b, k),
 		CheckPodCertificates(b, k),
 		CheckClusterHealth(b, k),
@@ -369,6 +370,7 @@ func CheckServices(b Builder, k *test.K8sClient) test.Step {
 				b.Elasticsearch.Name + "-es-internal-http",
 				b.Elasticsearch.Name + "-es-http",
 				b.Elasticsearch.Name + "-es-transport",
+				b.Elasticsearch.Name + "-master-discovery",
 			} {
 				svc, err := k.GetService(b.Elasticsearch.Namespace, s)
 				if err != nil {
