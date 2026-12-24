@@ -73,7 +73,6 @@ var (
 		{Group: "storage.k8s.io", Resource: "storageclasses"}:                                true,
 		// namespaced - core
 		{Resource: "configmaps"}:             false,
-		{Resource: "endpoints"}:              false,
 		{Resource: "events"}:                 false,
 		{Resource: "persistentvolumeclaims"}: false,
 		{Resource: "pods"}:                   false,

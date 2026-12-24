@@ -171,16 +171,7 @@ updating docs/operating-eck/eck-permissions.asciidoc file.
 - apiGroups:
   - ""
   resources:
-  - endpoints
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - pods
-  - events
   - persistentvolumeclaims
   - secrets
   - services
@@ -194,17 +185,14 @@ updating docs/operating-eck/eck-permissions.asciidoc file.
   - patch
   - delete
 - apiGroups:
+  - ""
   - events.k8s.io
   resources:
   - events
   verbs:
-  - get
-  - list
-  - watch
   - create
   - update
   - patch
-  - delete
 - apiGroups:
   - apps
   resources:
@@ -387,8 +375,6 @@ updating docs/operating-eck/eck-permissions.asciidoc file.
   - create
   - update
   - patch
-  - delete
-  - deletecollection
 {{- end -}}
 
 {{/*
@@ -418,10 +404,7 @@ RBAC permissions on non-namespaced resources
   - get
   - list
   - watch
-  - create
-  - update
   - patch
-  - delete
 {{- end -}}
 
 {{/*
