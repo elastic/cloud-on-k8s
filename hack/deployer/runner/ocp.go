@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,18 +30,17 @@ import (
 )
 
 const (
-	OCPDriverID                     = "ocp"
-	OCPVaultPath                    = "ci-ocp-k8s-operator"
-	OCPServiceAccountVaultFieldName = "service-account"
-	OCPPullSecretFieldName          = "pull-secret"
-	OCPStateBucket                  = "eck-deployer-ocp-clusters-state"
-	gcloudADCSubPath                = ".config/gcloud/application_default_credentials.json"
-	ocpCCOCTLNameFilename           = "ccoctl-name"
-	ocpCredReqsDirName              = "credreqs"
-	ocpTerraformPlatformVarsFile    = "terraform.platform.auto.tfvars.json"
-	ocpInstallStateFile             = ".openshift_install_state.json"
-	ocpTerraformVariablesStateKey   = "*tfvars.TerraformVariables"
-	DefaultOCPRunConfigTemplate     = `id: ocp-dev
+	OCPDriverID                   = "ocp"
+	OCPVaultPath                  = "ci-ocp-k8s-operator"
+	OCPPullSecretFieldName        = "pull-secret"
+	OCPStateBucket                = "eck-deployer-ocp-clusters-state"
+	gcloudADCSubPath              = ".config/gcloud/application_default_credentials.json"
+	ocpCCOCTLNameFilename         = "ccoctl-name"
+	ocpCredReqsDirName            = "credreqs"
+	ocpTerraformPlatformVarsFile  = "terraform.platform.auto.tfvars.json"
+	ocpInstallStateFile           = ".openshift_install_state.json"
+	ocpTerraformVariablesStateKey = "*tfvars.TerraformVariables"
+	DefaultOCPRunConfigTemplate   = `id: ocp-dev
 overrides:
   clusterName: %s-dev-cluster
   ocp:
@@ -49,8 +49,8 @@ overrides:
 
 	OcpInstallerConfigTemplate = `apiVersion: v1
 baseDomain: {{.BaseDomain}}
-{{if .ManualCredentials}}credentialsMode: Manual
-{{end}}compute:
+credentialsMode: Manual
+compute:
 - hyperthreading: Enabled
   name: worker
   platform:
@@ -122,6 +122,9 @@ type runtimeState struct {
 	ClusterStateDir string
 	// ClientImage is the name of the installer client image.
 	ClientImage string
+	// CleanupOrphanedCCOCTL is set during Cleanup when an orphaned cluster was discovered via
+	// its ccoctl OIDC bucket so delete() still runs ccoctl gcp delete even if GCS state is missing.
+	CleanupOrphanedCCOCTL bool
 }
 
 type OCPDriver struct {
@@ -242,7 +245,6 @@ func (d *OCPDriver) renderInstallConfig() ([]byte, error) {
 		"OCPStateBucket":         OCPStateBucket,
 		"PullSecret":             d.plan.Ocp.PullSecret,
 		"UserLabels":             elasticTags,
-		"ManualCredentials":      d.useManualCredentials(),
 	}
 	var tpl bytes.Buffer
 	if err := template.Must(template.New("").Parse(OcpInstallerConfigTemplate)).Execute(&tpl, params); err != nil {
@@ -289,7 +291,6 @@ func (d *OCPDriver) shouldUploadStateAfterPrepareFailure() bool {
 
 func (d *OCPDriver) create() error {
 	log.Println("Creating cluster...")
-	// Not gated on useManualCredentials: like planDelete, this check depends only on the cluster state.
 	if err := d.checkNoExistingManualCredentials(); err != nil {
 		return err
 	}
@@ -303,13 +304,11 @@ func (d *OCPDriver) create() error {
 		return err
 	}
 
-	if d.useManualCredentials() {
-		if err = d.prepareManualCredentials(); err != nil {
-			if d.shouldUploadStateAfterPrepareFailure() {
-				d.uploadClusterStateBestEffort()
-			}
-			return err
+	if err = d.prepareManualCredentials(); err != nil {
+		if d.shouldUploadStateAfterPrepareFailure() {
+			d.uploadClusterStateBestEffort()
 		}
+		return err
 	}
 
 	err = d.runInstallerCommand("create")
@@ -346,7 +345,7 @@ func (d *OCPDriver) planDelete() (ocpDeletePlan, error) {
 		return ocpDeletePlan{}, err
 	}
 	return planOCPDelete(
-		hasCCOCTLState,
+		hasCCOCTLState || d.runtimeState.CleanupOrphanedCCOCTL,
 		fileExists(filepath.Join(d.runtimeState.ClusterStateDir, "metadata.json")),
 	), nil
 }
@@ -484,14 +483,14 @@ func (d *OCPDriver) authToGCP() error {
 	}
 
 	if err := authToGCP(
-		d.vaultClient, OCPVaultPath, OCPServiceAccountVaultFieldName,
+		d.vaultClient, OCPVaultPath,
 		d.plan.ServiceAccount, false, d.plan.Ocp.GCloudProject,
 	); err != nil {
 		return err
 	}
 
-	if d.useManualCredentials() {
-		if err := d.authManualMode(); err != nil {
+	if d.useUserAuth() {
+		if err := d.authUserADC(); err != nil {
 			return err
 		}
 	}
@@ -512,7 +511,7 @@ func defaultHostADCPath() string {
 	return filepath.Join(os.Getenv("HOME"), gcloudADCSubPath)
 }
 
-func (d *OCPDriver) authManualMode() error {
+func (d *OCPDriver) authUserADC() error {
 	// Validate early: the project is interpolated into shell commands (set-quota-project, ccoctl).
 	if err := bucket.ValidateShellArg(d.plan.Ocp.GCloudProject, "GCP project"); err != nil {
 		return err
@@ -526,7 +525,7 @@ func (d *OCPDriver) authManualMode() error {
 		return err
 	}
 	sa := d.impersonateServiceAccount()
-	if err := validateManualModeCredentials(adc, sa); err != nil {
+	if err := validateUserADCCredentials(adc, sa); err != nil {
 		return err
 	}
 	if sa == "" {
@@ -738,10 +737,9 @@ func (d *OCPDriver) bucketParams() map[string]any {
 	}
 }
 
-// useManualCredentials reports whether the cluster is installed with credentialsMode: Manual (ccoctl and
-// GCP Workload Identity). It is tied to serviceAccount: false because passthrough mode needs the Vault
-// service account key, which is only present when serviceAccount is true.
-func (d *OCPDriver) useManualCredentials() bool {
+// useUserAuth reports whether the deployer authenticates with personal developer gcloud/ADC
+// credentials (serviceAccount: false) rather than CI Workload Identity Federation.
+func (d *OCPDriver) useUserAuth() bool {
 	return !d.plan.ServiceAccount
 }
 
@@ -755,7 +753,7 @@ func (d *OCPDriver) impersonateServiceAccount() string {
 // gcloudEnvVars returns the environment variables, keyed by name, to set on every gcloud command.
 func (d *OCPDriver) gcloudEnvVars() map[string]string {
 	envs := map[string]string{}
-	if d.useManualCredentials() && d.plan.Ocp != nil && d.plan.Ocp.GCloudProject != "" {
+	if d.useUserAuth() && d.plan.Ocp != nil && d.plan.Ocp.GCloudProject != "" {
 		envs["CLOUDSDK_CORE_PROJECT"] = d.plan.Ocp.GCloudProject
 	}
 	if sa := d.impersonateServiceAccount(); sa != "" {
@@ -772,25 +770,24 @@ func (d *OCPDriver) gcloudCommand(command string) *exec.Command {
 	return cmd
 }
 
-func (d *OCPDriver) gcpCredsContainerPath() string {
-	if d.useManualCredentials() {
-		// The ADC at its default location. prepareContainerGCPCreds returns a staged file instead when it needs one.
-		return filepath.Join("/home", gcloudADCSubPath)
-	}
-	return filepath.Join("/home", GCPDir, ServiceAccountFilename)
-}
-
 // prepareContainerGCPCreds returns the container path of the GCP credentials for openshift-install and ccoctl,
-// and a cleanup function. In manual mode it stages a temporary ADC file under $HOME, outside ClusterStateDir so
-// it is never uploaded, when impersonating (a wrapped ADC) or when the ADC is not at its default location (a copy).
+// and a cleanup function.
+//   - In CI / serviceAccount mode it requires an external_account WIF credential file from
+//     GOOGLE_APPLICATION_CREDENTIALS (mounted into the container via /tmp:/tmp).
+//   - In user-auth mode it stages a temporary ADC file under $HOME, outside ClusterStateDir so
+//     it is never uploaded, when impersonating (a wrapped ADC) or when the ADC is not at its default location.
 func (d *OCPDriver) prepareContainerGCPCreds() (string, func(), error) {
-	if !d.useManualCredentials() {
-		return d.gcpCredsContainerPath(), func() {}, nil
+	if !d.useUserAuth() {
+		credsFile, err := externalAccountCredsFile()
+		if err != nil {
+			return "", nil, err
+		}
+		return credsFile, func() {}, nil
 	}
 	sa := d.impersonateServiceAccount()
 	adcPath := hostADCPath()
 	if sa == "" && adcPath == defaultHostADCPath() {
-		return d.gcpCredsContainerPath(), func() {}, nil
+		return filepath.Join("/home", gcloudADCSubPath), func() {}, nil
 	}
 
 	adcData, err := os.ReadFile(adcPath)
@@ -864,11 +861,11 @@ func dockerUser() string {
 }
 
 // clientContainerCmd builds the docker run command for the OCP client container. The shared volume is mounted
-// as /home so the GCP tooling finds credentials, and /tmp as scratch space. In manual (local dev) mode the
+// as /home so the GCP tooling finds credentials, and /tmp as scratch space. In user-auth (local dev) mode the
 // container runs as the host user so the deployer can remove the files it creates.
 func (d *OCPDriver) clientContainerCmd(credsPath string, passGoogleCredentials bool, args string) string {
 	parts := []string{"docker run --rm"}
-	if d.useManualCredentials() {
+	if d.useUserAuth() {
 		parts = append(parts, "-u "+dockerUser())
 	}
 	parts = append(parts,
@@ -972,7 +969,12 @@ func (d *OCPDriver) prepareManualCredentials() error {
 		return fmt.Errorf("writing %s: %w", ocpCCOCTLNameFilename, err)
 	}
 
-	if err := d.runClientContainer(credsPath, true, ccoctlCreateArgs); err != nil {
+	// A new run of create-all with the same --name and --output-dir is safe: ccoctl uses the keypair in the
+	// output directory again, and the resources and service accounts that already exist.
+	runCCOCTLCreate := func() (string, error) {
+		return exec.NewCommand(d.clientContainerCmd(credsPath, true, ccoctlCreateArgs)).Output()
+	}
+	if err := runCCOCTLWithRetry("ccoctl gcp create-all", runCCOCTLCreate, time.Sleep); err != nil {
 		return fmt.Errorf("running ccoctl gcp create-all: %w", err)
 	}
 
@@ -986,17 +988,82 @@ func (d *OCPDriver) prepareManualCredentials() error {
 	return nil
 }
 
-func (d *OCPDriver) deleteManualCredentials() error {
+const (
+	ccoctlMaxAttempts    = 12
+	ccoctlRetryBaseDelay = 10 * time.Second
+	// ccoctlRetryMaxBackoff caps the backoff (jitter excluded): a retry keeps the progress of the previous runs and
+	// has few bindings left to write, so a long wait only slows the job down.
+	ccoctlRetryMaxBackoff = 40 * time.Second
+)
+
+// runCCOCTLWithRetry runs a ccoctl command again when it fails because of concurrent changes to the project IAM
+// policy (HTTP 409). Clusters created or deleted at the same time in one project update that policy at the same time,
+// and ccoctl 4.22.x does not retry this error (OCPBUGS-82165). A new run of the command must be safe.
+func runCCOCTLWithRetry(op string, run func() (string, error), sleep func(time.Duration)) error {
+	for attempt := 1; ; attempt++ {
+		out, err := run()
+		if err == nil {
+			return nil
+		}
+		if attempt >= ccoctlMaxAttempts || !isCCOCTLConcurrentPolicyChange(out) {
+			return err
+		}
+		delay := ccoctlRetryDelay(attempt, rand.N[time.Duration])
+		log.Printf("%s failed because of concurrent project IAM policy changes, retrying in %s (attempt %d/%d)",
+			op, delay.Round(time.Second), attempt+1, ccoctlMaxAttempts)
+		sleep(delay)
+	}
+}
+
+// isCCOCTLConcurrentPolicyChange reports whether the ccoctl output contains, on one line, a project IAM policy update
+// that failed because of concurrent changes: the HTTP 409 from ccoctl 4.22.x ("error setting project policy: ...
+// concurrent policy changes"), or the ccoctl 5.x messages when its own retries run out during create or delete.
+// The same GCP error on other IAM policies does not match: for example, ccoctl gcp create-all makes the OIDC bucket
+// public only when it creates the bucket, so a new run after a failed bucket IAM policy update would skip that step.
+func isCCOCTLConcurrentPolicyChange(out string) bool {
+	for line := range strings.SplitSeq(strings.ToLower(out), "\n") {
+		if !strings.Contains(line, "concurrent policy changes") {
+			continue
+		}
+		if strings.Contains(line, "error setting project policy") ||
+			strings.Contains(line, "timed out adding predefined roles to iam service account") ||
+			strings.Contains(line, "timed out removing project policy bindings for service account") {
+			return true
+		}
+	}
+	return false
+}
+
+// ccoctlRetryDelay returns an exponential backoff, capped at ccoctlRetryMaxBackoff, plus a random jitter of up to the
+// same length, so that jobs that failed at the same time do not retry at the same time. jitter returns a duration in [0, n).
+func ccoctlRetryDelay(attempt int, jitter func(n time.Duration) time.Duration) time.Duration {
+	base := min(ccoctlRetryBaseDelay<<(attempt-1), ccoctlRetryMaxBackoff)
+	return base + jitter(base)
+}
+
+func (d *OCPDriver) resolveCCOCTLDeleteInfraID() (string, error) {
 	infraID, exists, err := d.readCCOCTLName()
 	if err != nil {
-		return err
+		return "", err
+	}
+	if (!exists || infraID == "") && d.runtimeState.CleanupOrphanedCCOCTL && d.plan.Ocp != nil && d.plan.Ocp.InfraID != "" {
+		infraID = d.plan.Ocp.InfraID
+		exists = true
 	}
 	if !exists || infraID == "" {
-		return fmt.Errorf("unable to determine infra ID for ccoctl delete (%s missing or empty)", ocpCCOCTLNameFilename)
+		return "", fmt.Errorf("unable to determine infra ID for ccoctl delete (%s missing or empty)", ocpCCOCTLNameFilename)
 	}
 	// ccoctl-name comes from the shared GCS state bucket: validate it before it reaches a shell command.
 	if err := validateInfraID(infraID); err != nil {
-		return fmt.Errorf("invalid %s: %w", ocpCCOCTLNameFilename, err)
+		return "", fmt.Errorf("invalid %s: %w", ocpCCOCTLNameFilename, err)
+	}
+	return infraID, nil
+}
+
+func (d *OCPDriver) deleteManualCredentials() error {
+	infraID, err := d.resolveCCOCTLDeleteInfraID()
+	if err != nil {
+		return err
 	}
 	if err := bucket.ValidateShellArg(d.plan.Ocp.GCloudProject, "GCP project"); err != nil {
 		return err
@@ -1010,21 +1077,52 @@ func (d *OCPDriver) deleteManualCredentials() error {
 	}
 	defer cleanupCreds()
 
-	credReqsContainerDir := fmt.Sprintf("/home/%s/%s", filepath.Base(d.runtimeState.ClusterStateDir), ocpCredReqsDirName)
+	credReqsContainerDir, cleanupCredReqs, err := d.prepareCredReqsContainerDir(infraID)
+	if err != nil {
+		return err
+	}
+	defer cleanupCredReqs()
 
 	// Do not pass --force-delete-custom-roles: the custom roles are project-scoped and shared by all OCP clusters in the project.
 	ccoctlDeleteArgs := fmt.Sprintf(
 		"/ccoctl gcp delete --name=%s --project=%s --credentials-requests-dir=%s",
 		infraID, d.plan.Ocp.GCloudProject, credReqsContainerDir,
 	)
-	out, err := exec.NewCommand(d.clientContainerCmd(credsPath, true, ccoctlDeleteArgs)).Output()
-	if err != nil {
-		return fmt.Errorf("running ccoctl gcp delete: %w", err)
-	}
-
 	// ccoctl gcp delete logs per-resource deletion errors and still exits 0; fail if it reported
 	// any non-404 error so delete() keeps cluster state intact for retry.
-	return checkCCOCTLDeleteOutput(out)
+	// A new run of delete is safe: ccoctl only deletes the service accounts that still exist, and the 404
+	// errors for the OIDC bucket and pool that are already deleted are ignored.
+	runCCOCTLDelete := func() (string, error) {
+		out, err := exec.NewCommand(d.clientContainerCmd(credsPath, true, ccoctlDeleteArgs)).Output()
+		if err != nil {
+			return out, fmt.Errorf("running ccoctl gcp delete: %w", err)
+		}
+		return out, checkCCOCTLDeleteOutput(out)
+	}
+	return runCCOCTLWithRetry("ccoctl gcp delete", runCCOCTLDelete, time.Sleep)
+}
+
+// prepareCredReqsContainerDir returns the container path for --credentials-requests-dir during ccoctl delete
+// and a cleanup function. When credreqs is missing (orphan cleanup without GCS state), it creates a temporary
+// empty directory under $HOME so ccoctl can still delete the OIDC bucket and Workload Identity Pool.
+func (d *OCPDriver) prepareCredReqsContainerDir(infraID string) (string, func(), error) {
+	credReqsHostDir := filepath.Join(d.runtimeState.ClusterStateDir, ocpCredReqsDirName)
+	if fileExists(credReqsHostDir) {
+		return fmt.Sprintf("/home/%s/%s", filepath.Base(d.runtimeState.ClusterStateDir), ocpCredReqsDirName), func() {}, nil
+	}
+	log.Printf(
+		"warning: %s not found; deleting OIDC bucket and Workload Identity Pool for %q without CredentialsRequests "+
+			"(per-CredentialsRequest keyless service accounts will not be removed by ccoctl, though deleting the pool revokes their federation trust)",
+		credReqsHostDir, infraID,
+	)
+	emptyDir, err := os.MkdirTemp(os.Getenv("HOME"), ".eck-empty-credreqs-")
+	if err != nil {
+		return "", nil, fmt.Errorf("creating temporary empty credreqs directory: %w", err)
+	}
+	cleanup := func() {
+		_ = os.RemoveAll(emptyDir) //nolint:gosec
+	}
+	return filepath.Join("/home", filepath.Base(emptyDir)), cleanup, nil
 }
 
 func checkCCOCTLDeleteOutput(out string) error {
@@ -1209,14 +1307,14 @@ func validateUserGCloudAccount(account string) error {
 	return nil
 }
 
-// validateManualModeCredentials verifies upfront that openshift-install will receive credentials
+// validateUserADCCredentials verifies upfront that openshift-install will receive credentials
 // capable of signing GCS URLs (impersonated_service_account, external_account, or service_account).
-func validateManualModeCredentials(adc adcInfo, impersonateSA string) error {
+func validateUserADCCredentials(adc adcInfo, impersonateSA string) error {
 	if impersonateSA != "" {
 		return nil
 	}
 	if adc.Type == "authorized_user" {
-		return errors.New("manual credentials mode requires ocp.impersonateServiceAccount (or an impersonated_service_account/external_account ADC) because openshift-install cannot sign GCS URLs with authorized_user credentials")
+		return errors.New("user-auth mode requires ocp.impersonateServiceAccount (or an impersonated_service_account/external_account ADC) because openshift-install cannot sign GCS URLs with authorized_user credentials")
 	}
 	return nil
 }
@@ -1306,7 +1404,10 @@ func (d *OCPDriver) newBucketManager() (bucket.Manager, error) {
 }
 
 func (d *OCPDriver) Cleanup(prefix string, olderThan time.Duration) error {
-	// Resolve the project before authenticating: manual-mode auth uses it for the ADC quota project
+	if err := bucket.ValidateShellArg(prefix, "cluster prefix"); err != nil {
+		return err
+	}
+	// Resolve the project before authenticating: user auth uses it for the ADC quota project
 	// and CLOUDSDK_CORE_PROJECT.
 	if d.plan.Ocp.GCloudProject == "" {
 		gCloudProject, err := vault.Get(d.vaultClient, OCPVaultPath, GKEProjectVaultFieldName)
@@ -1314,6 +1415,9 @@ func (d *OCPDriver) Cleanup(prefix string, olderThan time.Duration) error {
 			return err
 		}
 		d.plan.Ocp.GCloudProject = gCloudProject
+	}
+	if err := bucket.ValidateShellArg(d.plan.Ocp.GCloudProject, "GCP project"); err != nil {
+		return err
 	}
 	if err := d.authToGCP(); err != nil {
 		return err
@@ -1349,9 +1453,14 @@ func (d *OCPDriver) Cleanup(prefix string, olderThan time.Duration) error {
 	if err != nil {
 		return err
 	}
+	fromOIDCBuckets, err := d.listInfraIDsFromOIDCBuckets(prefix, sinceDate)
+	if err != nil {
+		return err
+	}
+	oidcInfraIDs := set.Make(fromOIDCBuckets...)
 
 	// Merge all discovered infra IDs, deduplicating.
-	allInfraIDs := set.Make(slices.Concat(fromInstances, fromNetworks, fromSAs)...)
+	allInfraIDs := set.Make(slices.Concat(fromInstances, fromNetworks, fromSAs, fromOIDCBuckets)...)
 	if allInfraIDs.Count() == 0 {
 		log.Printf("No orphaned OCP clusters found")
 		return nil
@@ -1367,6 +1476,7 @@ func (d *OCPDriver) Cleanup(prefix string, olderThan time.Duration) error {
 	// double dash ("--") present in their names.
 	infraIDRE := buildInfraIDRegexp(prefix)
 	var deleted, failed, skipped int
+	var errs error
 	for _, infraID := range infraIDSlice {
 		matches := infraIDRE.FindStringSubmatch(infraID)
 		if len(matches) < 2 {
@@ -1378,15 +1488,19 @@ func (d *OCPDriver) Cleanup(prefix string, olderThan time.Duration) error {
 		d.plan.ClusterName = clusterName
 		d.plan.Ocp.InfraID = infraID
 		d.plan.Operation = DeleteAction
-		if err = d.Execute(); err != nil {
+		d.runtimeState.CleanupOrphanedCCOCTL = oidcInfraIDs.Has(infraID)
+		err = d.Execute()
+		d.runtimeState.CleanupOrphanedCCOCTL = false
+		if err != nil {
 			log.Printf("while deleting cluster %s (infra ID %s): %v", clusterName, infraID, err)
+			errs = errors.Join(errs, fmt.Errorf("delete cluster %s (infra ID %s): %w", clusterName, infraID, err))
 			failed++
 			continue
 		}
 		deleted++
 	}
 	log.Printf("Cleanup complete: %d deleted, %d failed, %d skipped", deleted, failed, skipped)
-	return nil
+	return errs
 }
 
 // listInfraIDsFromInstances returns infra IDs extracted from running GCP instances
@@ -1459,6 +1573,56 @@ func (d *OCPDriver) listInfraIDsFromServiceAccounts(params map[string]any) ([]st
 		}
 		if len(keys) > 0 {
 			seen.Add(infraID)
+		}
+	}
+	return seen.AsSlice(), nil
+}
+
+// listInfraIDsFromOIDCBuckets returns infra IDs extracted from ccoctl OIDC GCS buckets
+// ({infraID}-oidc) that match the cluster name prefix and are older than the cutoff date.
+// Keyless manual-mode clusters have no user-managed service account keys, so this catches
+// orphaned Workload Identity resources even after VMs and networks have been deleted.
+func (d *OCPDriver) listInfraIDsFromOIDCBuckets(prefix string, cutoff time.Time) ([]string, error) {
+	cmd := `gcloud storage buckets list --raw --verbosity error ` +
+		`--project={{.GCloudProject}} ` +
+		`--format="json(name,timeCreated)"`
+	out, err := d.gcloudCommand(cmd).AsTemplate(map[string]any{
+		"GCloudProject": d.plan.Ocp.GCloudProject,
+	}).StdoutOnly().WithoutStreaming().Output()
+	if err != nil {
+		return nil, err
+	}
+	return parseOIDCBucketInfraIDs([]byte(out), prefix, cutoff)
+}
+
+func parseOIDCBucketInfraIDs(data []byte, prefix string, cutoff time.Time) ([]string, error) {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" {
+		return nil, nil
+	}
+	var buckets []struct {
+		Name        string `json:"name"`
+		TimeCreated string `json:"timeCreated"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &buckets); err != nil {
+		return nil, fmt.Errorf("parsing OIDC bucket list: %w", err)
+	}
+	namePrefix := prefix + "-ocp"
+	seen := set.Make()
+	for _, b := range buckets {
+		if !strings.HasPrefix(b.Name, namePrefix) || !strings.HasSuffix(b.Name, "-oidc") {
+			continue
+		}
+		if b.TimeCreated == "" {
+			continue
+		}
+		created, err := time.Parse(time.RFC3339Nano, b.TimeCreated)
+		if err != nil {
+			log.Printf("warning: could not parse timeCreated %q for bucket %s: %v", b.TimeCreated, b.Name, err)
+			continue
+		}
+		if !created.After(cutoff) {
+			seen.Add(strings.TrimSuffix(b.Name, "-oidc"))
 		}
 	}
 	return seen.AsSlice(), nil

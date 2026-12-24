@@ -6,10 +6,13 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/vault/api"
 	"github.com/stretchr/testify/require"
@@ -452,26 +455,22 @@ func Test_validateUserGCloudAccount(t *testing.T) {
 
 func TestOCPDriver_manualCredentials(t *testing.T) {
 	tests := []struct {
-		name            string
-		serviceAccount  bool
-		wantManual      bool
-		wantCredsPath   string
-		wantContains    []string
-		wantNotContains []string
+		name           string
+		serviceAccount bool
+		wantUserAuth   bool
+		wantContains   []string
 	}{
 		{
-			name:           "serviceAccount false uses Manual credentialsMode and ADC path",
+			name:           "serviceAccount false uses Manual credentialsMode and user auth",
 			serviceAccount: false,
-			wantManual:     true,
-			wantCredsPath:  "/home/.config/gcloud/application_default_credentials.json",
+			wantUserAuth:   true,
 			wantContains:   []string{"credentialsMode: Manual\n"},
 		},
 		{
-			name:            "serviceAccount true omits credentialsMode and uses SA key path",
-			serviceAccount:  true,
-			wantManual:      false,
-			wantCredsPath:   "/home/.gcp/osServiceAccount.json",
-			wantNotContains: []string{"credentialsMode:"},
+			name:           "serviceAccount true uses Manual credentialsMode and CI WIF auth",
+			serviceAccount: true,
+			wantUserAuth:   false,
+			wantContains:   []string{"credentialsMode: Manual\n"},
 		},
 	}
 	for _, tt := range tests {
@@ -489,16 +488,12 @@ func TestOCPDriver_manualCredentials(t *testing.T) {
 					},
 				},
 			}
-			require.Equal(t, tt.wantManual, d.useManualCredentials())
-			require.Equal(t, tt.wantCredsPath, d.gcpCredsContainerPath())
+			require.Equal(t, tt.wantUserAuth, d.useUserAuth())
 
 			rendered, err := d.renderInstallConfig()
 			require.NoError(t, err)
 			for _, s := range tt.wantContains {
 				require.Contains(t, string(rendered), s)
-			}
-			for _, s := range tt.wantNotContains {
-				require.NotContains(t, string(rendered), s)
 			}
 		})
 	}
@@ -717,15 +712,6 @@ func TestOCPDriver_prepareContainerGCPCreds(t *testing.T) {
 			wantInFile:      []string{userADC},
 		},
 		{
-			name: "ignores ImpersonateServiceAccount when ServiceAccount is true",
-			plan: Plan{
-				ServiceAccount: true,
-				Ocp:            &OCPSettings{ImpersonateServiceAccount: sa},
-			},
-			wantPathPattern: `^/home/\.gcp/osServiceAccount\.json$`,
-			wantTempDirs:    0,
-		},
-		{
 			name: "fails when impersonating and the ADC file is missing",
 			plan: Plan{
 				ServiceAccount: false,
@@ -757,6 +743,7 @@ func TestOCPDriver_prepareContainerGCPCreds(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("CLOUDSDK_CONFIG", "")
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
 			if tt.customConfigDir {
 				t.Setenv("CLOUDSDK_CONFIG", filepath.Join(t.TempDir(), "gcloud"))
 			}
@@ -809,7 +796,7 @@ func TestOCPDriver_gcloudEnvVars(t *testing.T) {
 		wantVars map[string]string
 	}{
 		{
-			name: "manual mode sets project and impersonation SA",
+			name: "user auth sets project and impersonation SA",
 			plan: Plan{
 				ServiceAccount: false,
 				Ocp:            &OCPSettings{ImpersonateServiceAccount: sa, GCloudProject: "elastic-cloud-dev"},
@@ -820,7 +807,7 @@ func TestOCPDriver_gcloudEnvVars(t *testing.T) {
 			},
 		},
 		{
-			name: "manual mode without project or impersonation SA sets no variables",
+			name: "user auth without project or impersonation SA sets no variables",
 			plan: Plan{
 				ServiceAccount: false,
 				Ocp:            &OCPSettings{},
@@ -844,7 +831,7 @@ func TestOCPDriver_gcloudEnvVars(t *testing.T) {
 	}
 }
 
-func Test_validateManualModeCredentials(t *testing.T) {
+func Test_validateUserADCCredentials(t *testing.T) {
 	const sa = "k8s-operator-ocp-dev@elastic-cloud-dev.iam.gserviceaccount.com"
 
 	tests := []struct {
@@ -874,7 +861,7 @@ func Test_validateManualModeCredentials(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := validateManualModeCredentials(tt.adc, tt.impersonateSA)
+			err := validateUserADCCredentials(tt.adc, tt.impersonateSA)
 			if tt.wantErr {
 				require.Error(t, err)
 				return
@@ -904,7 +891,7 @@ func TestOCPDriver_clientContainerCmd(t *testing.T) {
 			wantNotContains:       []string{" -u ", "GOOGLE_CREDENTIALS="},
 		},
 		{
-			name:                  "manual mode adds -u and both credential env vars for ccoctl",
+			name:                  "user auth adds -u and both credential env vars for ccoctl",
 			serviceAccount:        false,
 			credsPath:             "/home/.eck-gcp-adc-123/adc.json",
 			passGoogleCredentials: true,
@@ -1373,23 +1360,23 @@ func TestOCPPlans(t *testing.T) {
 		runConfig            string
 		wantServiceAccount   bool
 		wantRawImpersonateSA string
-		wantManual           bool
+		wantUserAuth         bool
 		wantImpersonateSA    string
 		wantRegion           string
 	}{
 		{
-			name:               "ocp-ci defaults to the Vault service account (Mint mode)",
+			name:               "ocp-ci uses Manual mode with CI serviceAccount/WIF auth",
 			runConfig:          "id: ocp-ci\n",
 			wantServiceAccount: true,
-			wantManual:         false,
+			wantUserAuth:       false,
 			wantRegion:         "europe-west6",
 		},
 		{
-			name:                 "ocp-dev defaults to manual mode impersonating the dev service account",
+			name:                 "ocp-dev defaults to user auth impersonating the dev service account",
 			runConfig:            "id: ocp-dev\n",
 			wantServiceAccount:   false,
 			wantRawImpersonateSA: devSA,
-			wantManual:           true,
+			wantUserAuth:         true,
 			wantImpersonateSA:    devSA,
 			wantRegion:           "europe-west1",
 		},
@@ -1402,30 +1389,30 @@ overrides:
 `,
 			wantServiceAccount:   false,
 			wantRawImpersonateSA: "other@elastic-cloud-dev.iam.gserviceaccount.com",
-			wantManual:           true,
+			wantUserAuth:         true,
 			wantImpersonateSA:    "other@elastic-cloud-dev.iam.gserviceaccount.com",
 			wantRegion:           "europe-west1",
 		},
 		{
-			name: "ocp-dev serviceAccount override disables manual mode and impersonation",
+			name: "ocp-dev serviceAccount override disables user auth and impersonation while keeping manual mode",
 			runConfig: `id: ocp-dev
 overrides:
   serviceAccount: true
 `,
 			wantServiceAccount:   true,
 			wantRawImpersonateSA: devSA,
-			wantManual:           false,
+			wantUserAuth:         false,
 			wantImpersonateSA:    "",
 			wantRegion:           "europe-west1",
 		},
 		{
-			name: "ocp-ci serviceAccount override enables manual mode without impersonation",
+			name: "ocp-ci serviceAccount override enables user auth without impersonation",
 			runConfig: `id: ocp-ci
 overrides:
   serviceAccount: false
 `,
 			wantServiceAccount: false,
-			wantManual:         true,
+			wantUserAuth:       true,
 			wantRegion:         "europe-west6",
 		},
 	}
@@ -1445,8 +1432,559 @@ overrides:
 			require.Equal(t, tt.wantRegion, plan.Ocp.Region)
 
 			d := &OCPDriver{plan: plan}
-			require.Equal(t, tt.wantManual, d.useManualCredentials())
+			require.Equal(t, tt.wantUserAuth, d.useUserAuth())
 			require.Equal(t, tt.wantImpersonateSA, d.impersonateServiceAccount())
 		})
 	}
+}
+
+func TestOCPDriver_prepareContainerGCPCreds_WIF(t *testing.T) {
+	wifDir := t.TempDir()
+	wifCredsPath := filepath.Join(wifDir, "credentials.json")
+	require.NoError(t, os.WriteFile(wifCredsPath, []byte(`{"type":"external_account"}`), 0o600))
+
+	saCredsPath := filepath.Join(wifDir, "sa.json")
+	require.NoError(t, os.WriteFile(saCredsPath, []byte(`{"type":"service_account"}`), 0o600))
+
+	tests := []struct {
+		name     string
+		envVal   string
+		wantPath string
+		wantErr  string
+	}{
+		{
+			name:     "uses external_account file and ignores ImpersonateServiceAccount",
+			envVal:   wifCredsPath,
+			wantPath: wifCredsPath,
+		},
+		{
+			name:    "fails when GOOGLE_APPLICATION_CREDENTIALS is unset",
+			envVal:  "",
+			wantErr: "GOOGLE_APPLICATION_CREDENTIALS must be set",
+		},
+		{
+			name:    "fails when GOOGLE_APPLICATION_CREDENTIALS is not external_account",
+			envVal:  saCredsPath,
+			wantErr: "expected external_account",
+		},
+	}
+
+	d := &OCPDriver{
+		plan: Plan{
+			ServiceAccount: true,
+			Ocp: &OCPSettings{
+				GCloudProject:             "elastic-cloud-dev",
+				ImpersonateServiceAccount: "k8s-operator-ocp-dev@elastic-cloud-dev.iam.gserviceaccount.com",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", tt.envVal)
+
+			credsPath, cleanup, err := d.prepareContainerGCPCreds()
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			defer cleanup()
+			require.Equal(t, tt.wantPath, credsPath)
+
+			tempDirs, err := filepath.Glob(filepath.Join(home, ".eck-gcp-adc-*"))
+			require.NoError(t, err)
+			require.Empty(t, tempDirs)
+		})
+	}
+}
+
+func TestParseOIDCBucketInfraIDs(t *testing.T) {
+	cutoff := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name    string
+		data    string
+		prefix  string
+		want    []string
+		wantErr bool
+	}{
+		{
+			name:   "empty output returns nil",
+			data:   "   \n",
+			prefix: "eck-e2e",
+			want:   nil,
+		},
+		{
+			name:   "empty json array returns nil",
+			data:   "[]",
+			prefix: "eck-e2e",
+			want:   nil,
+		},
+		{
+			name: "filters by prefix, -oidc suffix, and cutoff timestamp",
+			data: `[
+				{"name": "eck-e2e-ocp-4-22-abc12-oidc", "timeCreated": "2026-12-10T10:00:00.000Z"},
+				{"name": "eck-e2e-ocp-5-0-def34-oidc", "timeCreated": "2026-12-10T12:00:00Z"},
+				{"name": "eck-e2e-ocp-fresh-ghi56-oidc", "timeCreated": "2026-12-10T13:00:00Z"},
+				{"name": "eck-e2e-ocp-badtime-stu12-oidc", "timeCreated": "not-a-timestamp"},
+				{"name": "eck-e2e-ocp-notime-vwx34-oidc"},
+				{"name": "eck-deployer-ocp", "timeCreated": "2025-01-01T00:00:00Z"},
+				{"name": "other-ocp-4-22-jkl78-oidc", "timeCreated": "2026-12-10T01:00:00Z"},
+				{"name": "eck-e2e-ocp-4-22-mno90", "timeCreated": "2026-12-10T01:00:00Z"}
+			]`,
+			prefix: "eck-e2e",
+			want:   []string{"eck-e2e-ocp-4-22-abc12", "eck-e2e-ocp-5-0-def34"},
+		},
+		{
+			name:   "skips entry with malformed timeCreated",
+			data:   `[{"name": "eck-e2e-ocp-4-22-abc12-oidc", "timeCreated": "not-a-timestamp"}]`,
+			prefix: "eck-e2e",
+			want:   nil,
+		},
+		{
+			name:   "skips entry with missing timeCreated",
+			data:   `[{"name": "eck-e2e-ocp-4-22-abc12-oidc"}]`,
+			prefix: "eck-e2e",
+			want:   nil,
+		},
+		{
+			name:   "skips bucket newer than cutoff",
+			data:   `[{"name": "eck-e2e-ocp-4-22-abc12-oidc", "timeCreated": "2026-12-10T12:00:01Z"}]`,
+			prefix: "eck-e2e",
+			want:   nil,
+		},
+		{
+			name:   "skips bucket with prefix mismatch",
+			data:   `[{"name": "other-ocp-4-22-abc12-oidc", "timeCreated": "2026-12-10T01:00:00Z"}]`,
+			prefix: "eck-e2e",
+			want:   nil,
+		},
+		{
+			name:   "skips bucket matching prefix and -oidc without -ocp",
+			data:   `[{"name": "eck-e2e-gke-4-22-abc12-oidc", "timeCreated": "2026-12-10T01:00:00Z"}]`,
+			prefix: "eck-e2e",
+			want:   nil,
+		},
+		{
+			name:   "skips -ocp bucket without -oidc suffix",
+			data:   `[{"name": "eck-e2e-ocp-4-22-abc12", "timeCreated": "2026-12-10T01:00:00Z"}]`,
+			prefix: "eck-e2e",
+			want:   nil,
+		},
+		{
+			name:    "invalid json returns error",
+			data:    "not-json",
+			prefix:  "eck-e2e",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseOIDCBucketInfraIDs([]byte(tt.data), tt.prefix, cutoff)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.ElementsMatch(t, tt.want, got)
+		})
+	}
+}
+
+func TestOCPDriver_planDelete_CleanupOrphanedCCOCTL(t *testing.T) {
+	tests := []struct {
+		name                  string
+		hasMetadata           bool
+		cleanupOrphanedCCOCTL bool
+		wantRunDestroy        bool
+		wantDeleteManualCreds bool
+	}{
+		{
+			name:                  "orphan cleanup schedules ccoctl delete even without ccoctl-name",
+			hasMetadata:           true,
+			cleanupOrphanedCCOCTL: true,
+			wantRunDestroy:        true,
+			wantDeleteManualCreds: true,
+		},
+		{
+			name:                  "normal delete skips ccoctl delete when ccoctl-name is absent",
+			hasMetadata:           true,
+			cleanupOrphanedCCOCTL: false,
+			wantRunDestroy:        true,
+			wantDeleteManualCreds: false,
+		},
+		{
+			name:                  "orphan cleanup without metadata still schedules ccoctl delete",
+			hasMetadata:           false,
+			cleanupOrphanedCCOCTL: true,
+			wantRunDestroy:        false,
+			wantDeleteManualCreds: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			if tt.hasMetadata {
+				require.NoError(t, os.WriteFile(filepath.Join(stateDir, "metadata.json"), []byte(`{}`), 0o600))
+			}
+
+			d := &OCPDriver{
+				runtimeState: runtimeState{
+					ClusterStateDir:       stateDir,
+					CleanupOrphanedCCOCTL: tt.cleanupOrphanedCCOCTL,
+				},
+			}
+			dp, err := d.planDelete()
+			require.NoError(t, err)
+			require.Equal(t, tt.wantRunDestroy, dp.runInstallerDestroy)
+			require.Equal(t, tt.wantDeleteManualCreds, dp.deleteManualCredentials)
+		})
+	}
+}
+
+func TestOCPDriver_resolveCCOCTLDeleteInfraID(t *testing.T) {
+	tests := []struct {
+		name           string
+		ccoctlFile     string
+		planInfraID    string
+		orphanCleanup  bool
+		wantInfraID    string
+		wantErrContain string
+	}{
+		{
+			name:        "reads infra ID from ccoctl-name file",
+			ccoctlFile:  "eck-e2e-ocp-abc12\n",
+			wantInfraID: "eck-e2e-ocp-abc12",
+		},
+		{
+			name:          "falls back to plan InfraID during orphan cleanup when ccoctl-name is missing",
+			planInfraID:   "eck-e2e-ocp-def34",
+			orphanCleanup: true,
+			wantInfraID:   "eck-e2e-ocp-def34",
+		},
+		{
+			name:          "prefers ccoctl-name over plan InfraID during orphan cleanup",
+			ccoctlFile:    "eck-e2e-ocp-fromfile",
+			planInfraID:   "eck-e2e-ocp-fromplan",
+			orphanCleanup: true,
+			wantInfraID:   "eck-e2e-ocp-fromfile",
+		},
+		{
+			name:           "fails when ccoctl-name is missing outside orphan cleanup",
+			planInfraID:    "eck-e2e-ocp-def34",
+			orphanCleanup:  false,
+			wantErrContain: "missing or empty",
+		},
+		{
+			name:           "rejects invalid fallback infra ID",
+			planInfraID:    "bad;rm -rf /",
+			orphanCleanup:  true,
+			wantErrContain: "invalid ccoctl-name",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			if tt.ccoctlFile != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(stateDir, ocpCCOCTLNameFilename), []byte(tt.ccoctlFile), 0o600))
+			}
+			d := &OCPDriver{
+				plan: Plan{Ocp: &OCPSettings{InfraID: tt.planInfraID}},
+				runtimeState: runtimeState{
+					ClusterStateDir:       stateDir,
+					CleanupOrphanedCCOCTL: tt.orphanCleanup,
+				},
+			}
+			got, err := d.resolveCCOCTLDeleteInfraID()
+			if tt.wantErrContain != "" {
+				require.ErrorContains(t, err, tt.wantErrContain)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.wantInfraID, got)
+		})
+	}
+}
+
+func TestOCPDriver_prepareCredReqsContainerDir(t *testing.T) {
+	tests := []struct {
+		name              string
+		stateDirName      string
+		createCredReqsDir bool
+		wantPathPattern   string
+		wantTempDirsCount int
+	}{
+		{
+			name:              "uses existing credreqs directory when present",
+			stateDirName:      "eck-e2e-ocp-state",
+			createCredReqsDir: true,
+			wantPathPattern:   `^/home/eck-e2e-ocp-state/` + ocpCredReqsDirName + `$`,
+			wantTempDirsCount: 0,
+		},
+		{
+			name:              "creates and cleans up empty temp directory when credreqs is missing",
+			stateDirName:      "eck-e2e-ocp-orphan",
+			createCredReqsDir: false,
+			wantPathPattern:   `^/home/\.eck-empty-credreqs-[^/]+$`,
+			wantTempDirsCount: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			stateDir := filepath.Join(home, tt.stateDirName)
+			require.NoError(t, os.MkdirAll(stateDir, 0o700))
+
+			credReqsDir := filepath.Join(stateDir, ocpCredReqsDirName)
+			if tt.createCredReqsDir {
+				require.NoError(t, os.MkdirAll(credReqsDir, 0o700))
+			}
+
+			d := &OCPDriver{runtimeState: runtimeState{ClusterStateDir: stateDir}}
+			containerDir, cleanup, err := d.prepareCredReqsContainerDir("eck-e2e-ocp-abc12")
+			require.NoError(t, err)
+			require.Regexp(t, tt.wantPathPattern, containerDir)
+
+			tempDirs, err := filepath.Glob(filepath.Join(home, ".eck-empty-credreqs-*"))
+			require.NoError(t, err)
+			require.Len(t, tempDirs, tt.wantTempDirsCount)
+			for _, td := range tempDirs {
+				entries, readErr := os.ReadDir(td)
+				require.NoError(t, readErr)
+				require.Empty(t, entries)
+			}
+
+			cleanup()
+			remaining, err := filepath.Glob(filepath.Join(home, ".eck-empty-credreqs-*"))
+			require.NoError(t, err)
+			require.Empty(t, remaining)
+			if tt.createCredReqsDir {
+				require.DirExists(t, credReqsDir)
+			}
+		})
+	}
+}
+
+func TestOCPDriver_Cleanup_validatesPrefix(t *testing.T) {
+	tests := []struct {
+		name           string
+		prefix         string
+		wantErrContain string
+	}{
+		{
+			name:           "empty prefix rejected",
+			prefix:         "",
+			wantErrContain: "cluster prefix must not be empty",
+		},
+		{
+			name:           "whitespace prefix rejected",
+			prefix:         "   ",
+			wantErrContain: "invalid characters",
+		},
+		{
+			name:           "shell metacharacters rejected",
+			prefix:         "eck-e2e;rm -rf /",
+			wantErrContain: "invalid characters",
+		},
+	}
+
+	d := &OCPDriver{
+		plan: Plan{Ocp: &OCPSettings{GCloudProject: "elastic-cloud-dev"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.ErrorContains(t, d.Cleanup(tt.prefix, 24*time.Hour), tt.wantErrContain)
+		})
+	}
+}
+
+func Test_runCCOCTLWithRetry(t *testing.T) {
+	const conflictOut = "2026/12/22 21:50:28 Failed to create IAM service accounts: Failed while processing each CredentialsRequest: " +
+		"Failed to add predefined roles for IAM service account example-ab12c-openshift-ingress-gcp: error setting project policy: " +
+		"googleapi: Error 409: There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff."
+	const deniedOut = "2026/12/22 21:50:28 Failed to create workload identity pool: googleapi: Error 403: Permission denied"
+	errExit := errors.New("exit status 1")
+	errDenied := errors.New("exit status 1: permission denied")
+
+	type result struct {
+		out string
+		err error
+	}
+	tests := []struct {
+		name         string
+		results      []result
+		wantErr      error
+		wantAttempts int
+	}{
+		{
+			name:         "success on first attempt",
+			results:      []result{{out: "ok"}},
+			wantAttempts: 1,
+		},
+		{
+			name:         "retries concurrent policy changes until success",
+			results:      []result{{out: conflictOut, err: errExit}, {out: conflictOut, err: errExit}, {out: "ok"}},
+			wantAttempts: 3,
+		},
+		{
+			name:         "does not retry other errors",
+			results:      []result{{out: deniedOut, err: errDenied}},
+			wantErr:      errDenied,
+			wantAttempts: 1,
+		},
+		{
+			name:         "returns a different error that follows a retry",
+			results:      []result{{out: conflictOut, err: errExit}, {out: deniedOut, err: errDenied}},
+			wantErr:      errDenied,
+			wantAttempts: 2,
+		},
+		{
+			name:         "gives up after max attempts",
+			results:      slices.Repeat([]result{{out: conflictOut, err: errExit}}, ccoctlMaxAttempts),
+			wantErr:      errExit,
+			wantAttempts: ccoctlMaxAttempts,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attempts := 0
+			var sleeps []time.Duration
+			run := func() (string, error) {
+				require.Less(t, attempts, len(tt.results), "unexpected ccoctl run")
+				r := tt.results[attempts]
+				attempts++
+				return r.out, r.err
+			}
+			err := runCCOCTLWithRetry("ccoctl gcp create-all", run, func(d time.Duration) { sleeps = append(sleeps, d) })
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantAttempts, attempts)
+			require.Len(t, sleeps, tt.wantAttempts-1)
+			// The wait after attempt i+1 is in [base, 2*base) for base = ccoctlRetryBaseDelay << i, up to the cap.
+			for i, d := range sleeps {
+				base := min(ccoctlRetryBaseDelay<<i, ccoctlRetryMaxBackoff)
+				require.GreaterOrEqual(t, d, base, "wait after attempt %d", i+1)
+				require.Less(t, d, 2*base, "wait after attempt %d", i+1)
+			}
+		})
+	}
+}
+
+func Test_isCCOCTLConcurrentPolicyChange(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+		want bool
+	}{
+		{
+			name: "ccoctl 4.22.x project IAM policy conflict",
+			out: "2026/12/22 21:50:27 Existing IAM custom role elastic-cloud-dev-openshift-ingress-gcp found, updating permissions\n" +
+				"2026/12/22 21:50:28 Failed to create IAM service accounts: Failed while processing each CredentialsRequest: " +
+				"Failed to add predefined roles for IAM service account example-ab12c-openshift-ingress-gcp: error setting project policy: " +
+				"googleapi: Error 409: There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.\n",
+			want: true,
+		},
+		{
+			name: "ccoctl 4.22.x project IAM policy conflict during delete",
+			out: "2026/12/21 21:53:42 Failed to remove project policy bindings for service account: error updating policy: " +
+				"error setting project policy: googleapi: Error 409: There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.\n",
+			want: true,
+		},
+		{
+			name: "ccoctl 5.x delete timeout after its own retries",
+			out:  "2026/12/21 21:55:00 timed out removing project policy bindings for service account due to concurrent policy changes, please retry\n",
+			want: true,
+		},
+		{
+			name: "ccoctl 5.x timeout after its own retries",
+			out:  "2026/12/22 21:55:00 Timed out adding predefined roles to IAM service account due to concurrent policy changes, please retry\n",
+			want: true,
+		},
+		{
+			name: "match is case insensitive",
+			out:  "ERROR SETTING PROJECT POLICY: googleapi: Error 409: There Were Concurrent Policy Changes.",
+			want: true,
+		},
+		{
+			// ccoctl 5.x logs the conflicts that it retries itself with "change" (singular), and the errors
+			// that it returns with "changes" (plural). A later different failure must not be retried.
+			name: "ccoctl 5.x internal retry message followed by a different failure",
+			out: "2026/12/21 21:50:10 Concurrent policy change detected while adding predefined roles to IAM service account, retrying...\n" +
+				"2026/12/21 21:50:30 Failed to create IAM service accounts: Failed while processing each CredentialsRequest: " +
+				"Failed to add predefined roles for IAM service account example-ab12c-openshift-ingress-gcp: error setting project policy: " +
+				"googleapi: Error 403: Permission denied, forbidden\n",
+			want: false,
+		},
+		{
+			name: "bucket IAM policy conflict is not retried",
+			out:  "2026/12/22 21:50:28 Bucket(\"example-ab12c-oidc\").IAM().SetPolicy: googleapi: Error 409: There were concurrent policy changes.\n",
+			want: false,
+		},
+		{
+			name: "project policy and conflict messages on different lines",
+			out:  "2026/12/22 21:50:28 error setting project policy: googleapi: Error 400: bad request\nError 409: There were concurrent policy changes.\n",
+			want: false,
+		},
+		{
+			name: "service account replication delay timeout",
+			out:  "Timed out adding predefined roles to IAM service account, this is most likely due to a replication delay following creation of the service account, please retry",
+			want: false,
+		},
+		{
+			name: "empty output",
+			out:  "",
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, isCCOCTLConcurrentPolicyChange(tt.out))
+		})
+	}
+}
+
+func Test_ccoctlRetryDelay(t *testing.T) {
+	noJitter := func(time.Duration) time.Duration { return 0 }
+	maxJitter := func(n time.Duration) time.Duration { return n - 1 }
+	for attempt, base := range map[int]time.Duration{1: 10 * time.Second, 2: 20 * time.Second, 3: 40 * time.Second, 4: 40 * time.Second, 7: 40 * time.Second} {
+		// The jitter window is as large as the backoff of the attempt, and the backoff stops growing at the cap.
+		require.Equal(t, base, ccoctlRetryDelay(attempt, noJitter))
+		require.Equal(t, 2*base-1, ccoctlRetryDelay(attempt, maxJitter))
+	}
+}
+
+// ccoctl gcp delete exits 0 when it fails to remove project policy bindings: the error comes from
+// checkCCOCTLDeleteOutput, and it must be retried like an exit code error.
+func Test_runCCOCTLWithRetry_deleteExitZero(t *testing.T) {
+	outputs := []string{
+		"2026/12/21 21:53:42 Failed to remove project policy bindings for service account: error updating policy: " +
+			"error setting project policy: googleapi: Error 409: There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.\n" +
+			"2026/12/21 21:53:43 Workload identity pool example-ab12c deleted\n",
+		"2026/12/21 21:54:10 IAM service account example-ab12c-openshift-ingress-gcp deleted\n" +
+			"2026/12/21 21:54:11 Failed to delete workload identity pool example-ab12c: googleapi: Error 404: Requested entity was not found., notFound\n",
+	}
+	attempts := 0
+	run := func() (string, error) {
+		out := outputs[attempts]
+		attempts++
+		return out, checkCCOCTLDeleteOutput(out)
+	}
+	sleeps := 0
+	err := runCCOCTLWithRetry("ccoctl gcp delete", run, func(time.Duration) { sleeps++ })
+	require.NoError(t, err)
+	require.Equal(t, 2, attempts)
+	require.Equal(t, 1, sleeps)
 }
