@@ -216,16 +216,16 @@ func internalReconcile(params Params) (*reconciler.Results, agentv1alpha1.AgentS
 		}
 	}
 
-	fleetToken, fleetOutputs := maybeReconcileFleetEnrollment(params, lookupOutputs, esURL, results)
+	fleetToken, outputs := maybeReconcileFleetEnrollment(params, lookupOutputs, esURL, results)
 	if results.HasRequeue() || results.HasError() {
 		return results, params.Status
 	}
 	// an output can disable reloading: keep the trust script and roll the Pods on rotation
-	if fleetOutputs.ReloadDisabled {
+	if outputs.ReloadDisabled {
 		certHotReload = false
 	}
 	params.certHotReload = certHotReload
-	params.fleetOutputs = fleetOutputs
+	params.fleetOutputs = outputs
 	// For fleet-managed agents, read the CA and client cert secret names from the transitive ES ref
 	// in the Fleet Server association conf. Both are reconciled by the agent-fleetserver association
 	// controller and stored in the annotation so pod changes trigger a roll, unless they are reloaded from disk.

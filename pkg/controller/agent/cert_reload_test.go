@@ -5,7 +5,6 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"hash/fnv"
 	"io"
@@ -358,7 +357,7 @@ func Test_certHotReload(t *testing.T) {
 
 			recorder := toolsevents.NewFakeRecorder(10)
 			params := Params{
-				Context:       context.Background(),
+				Context:       t.Context(),
 				Agent:         *agent,
 				Client:        k8s.NewFakeClient(objs...),
 				Watches:       watches.NewDynamicWatches("testCtr"),
@@ -516,7 +515,7 @@ func Test_fleetOutputESURL(t *testing.T) {
 			if len(agent.Spec.ElasticsearchRefs) > 0 {
 				agent.GetAssociations()[0].SetAssociationConf(&commonv1.AssociationConf{URL: esURL})
 			}
-			params := Params{Context: context.Background(), Agent: agent, Client: k8s.NewFakeClient(objs...)}
+			params := Params{Context: t.Context(), Agent: agent, Client: k8s.NewFakeClient(objs...)}
 
 			esAssociation, err := getRelatedEsAssoc(params)
 			require.NoError(t, err)
@@ -569,7 +568,7 @@ func Test_cachedFleetOutputs(t *testing.T) {
 			agent := agentv1alpha1.Agent{Name: "agent", Namespace: "ns"}
 			userAnnotations := map[string]string{"user": "annotation"}
 			params := Params{
-				Context:      context.Background(),
+				Context:      t.Context(),
 				Client:       k8s.NewFakeClient(),
 				Agent:        agent,
 				Meta:         metadata.Metadata{Annotations: userAnnotations},
@@ -582,10 +581,10 @@ func Test_cachedFleetOutputs(t *testing.T) {
 			require.Equal(t, map[string]string{"user": "annotation"}, userAnnotations)
 
 			var secret corev1.Secret
-			require.NoError(t, params.Client.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: ConfigSecretName("agent")}, &secret))
+			require.NoError(t, params.Client.Get(t.Context(), types.NamespacedName{Namespace: "ns", Name: ConfigSecretName("agent")}, &secret))
 			if tt.existingAnnotation != "" {
 				secret.Annotations[FleetOutputsAnnotationName] = tt.existingAnnotation
-				require.NoError(t, params.Client.Update(context.Background(), &secret))
+				require.NoError(t, params.Client.Update(t.Context(), &secret))
 			}
 			require.Equal(t, "annotation", secret.Annotations["user"])
 			_, stored := secret.Annotations[FleetOutputsAnnotationName]

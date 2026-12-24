@@ -52,7 +52,7 @@ func reconcileConfig(params Params, userConfig *settings.CanonicalConfig, config
 		opts = append(opts, reconciler.WithAnnotationsToRemove(FleetOutputsAnnotationName))
 	} else {
 		// store the looked up outputs, to skip reading the compiled policy until its revision changes
-		fleetOutputs, err := json.Marshal(params.fleetOutputs)
+		outputsJSON, err := json.Marshal(params.fleetOutputs)
 		if err != nil {
 			return results.WithError(err)
 		}
@@ -60,7 +60,7 @@ func reconcileConfig(params Params, userConfig *settings.CanonicalConfig, config
 		if annotations == nil {
 			annotations = make(map[string]string)
 		}
-		annotations[FleetOutputsAnnotationName] = string(fleetOutputs)
+		annotations[FleetOutputsAnnotationName] = string(outputsJSON)
 	}
 
 	expected := corev1.Secret{

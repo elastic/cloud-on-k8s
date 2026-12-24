@@ -771,7 +771,7 @@ func Test_fleetAPI_elasticsearchOutputs(t *testing.T) {
 			if tt.noESURL {
 				esURL = ""
 			}
-			got, err := api.elasticsearchOutputs(context.Background(), "p", esURL, tt.cached)
+			got, err := api.elasticsearchOutputs(t.Context(), "p", esURL, tt.cached)
 			require.Empty(t, api.missingRequests())
 			require.ErrorIs(t, err, tt.wantErr)
 			if !tt.wantCached {
