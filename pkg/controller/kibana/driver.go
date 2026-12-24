@@ -32,6 +32,8 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/operator"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
+	commonstackmon "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon"
+	stackmonvalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/tracing"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	commonvolume "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume"
@@ -173,6 +175,10 @@ func (d *driver) Reconcile(
 	if err != nil {
 		return results.WithError(err)
 	}
+
+	// Reported on return, unless the results already hold an error, such as the one of the sidecar build.
+	monitoringConfigErr := commonstackmon.ReconcileUserConfigs(ctx, d, kb, stackmonvalidations.KibanaModules)
+	defer func() { commonstackmon.ReportUserConfigError(results, monitoringConfigErr) }()
 
 	if err = stackmon.ReconcileConfigSecrets(ctx, d.client, *kb, basePath, meta); err != nil {
 		return results.WithError(err)
