@@ -144,4 +144,18 @@ secureSettings: []
 #       namespace: {{ .Release.Namespace }}
 #     data:
 #       key: value
+# Example (PodDisruptionBudget for a highly available Logstash):
+# extraObjects:
+#   - |
+#     apiVersion: policy/v1
+#     kind: PodDisruptionBudget
+#     metadata:
+#       name: {{ include "logstash.fullname" . }}
+#       namespace: {{ .Release.Namespace }}
+#     spec:
+#       minAvailable: 1
+#       selector:
+#         matchLabels:
+#           common.k8s.elastic.co/type: logstash
+#           logstash.k8s.elastic.co/name: {{ include "logstash.fullname" . }}
 extraObjects: []
