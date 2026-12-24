@@ -3,7 +3,7 @@ kind: Kibana
 metadata:
   name: kibana
 spec:
-  version: 9.5.7
+  version: 9.6.0
   count: 1
   elasticsearchRef:
     name: elasticsearch
@@ -18,7 +18,7 @@ spec:
     - name: fleet_server
       version: latest
     - name: log
-      version: latest  
+      version: latest
     xpack.fleet.agentPolicies:
     - name: Fleet Server on ECK policy
       id: eck-fleet-server
@@ -70,7 +70,7 @@ kind: Elasticsearch
 metadata:
   name: elasticsearch
 spec:
-  version: 9.5.7
+  version: 9.6.0
   nodeSets:
   - name: default
     count: 3
@@ -82,7 +82,7 @@ kind: Agent
 metadata:
   name: fleet-server
 spec:
-  version: 9.5.7
+  version: 9.6.0
   kibanaRef:
     name: kibana
   elasticsearchRefs:
@@ -101,13 +101,13 @@ spec:
 ---
 apiVersion: agent.k8s.elastic.co/v1alpha1
 kind: Agent
-metadata: 
+metadata:
   name: elastic-agent
 spec:
-  version: 9.5.7
+  version: 9.6.0
   kibanaRef:
     name: kibana
-  fleetServerRef: 
+  fleetServerRef:
     name: fleet-server
   mode: fleet
   policyID: eck-agent
@@ -217,7 +217,7 @@ rules:
 - apiGroups: ["extensions"]
   resources:
     - replicasets
-  verbs: 
+  verbs:
   - "get"
   - "list"
   - "watch"

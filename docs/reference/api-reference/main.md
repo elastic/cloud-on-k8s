@@ -1567,7 +1567,7 @@ RemoteCluster declares a remote Elasticsearch cluster connection.
 | --- | --- |
 | *`name`* __string__ | Name is the name of the remote cluster as it is set in the Elasticsearch settings.<br>The name is expected to be unique for each remote clusters. |
 | *`elasticsearchRef`* __[LocalObjectSelector](#localobjectselector)__ | ElasticsearchRef is a reference to an Elasticsearch cluster running within the same k8s cluster. |
-| *`apiKey`* __[RemoteClusterAPIKey](#remoteclusterapikey)__ | APIKey can be used to enable remote cluster access using Cross-Cluster API keys: https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-cross-cluster-api-key |
+| *`apiKey`* __[RemoteClusterAPIKey](#remoteclusterapikey)__ | APIKey can be used to enable remote cluster access using Cross-Cluster API keys: https://www.elastic.co/docs/api/elasticsearch/operation/operation-security-create-cross-cluster-api-key |
 
 
 ### RemoteClusterAPIKey  [#remoteclusterapikey]
@@ -1586,7 +1586,7 @@ RemoteClusterAPIKey defines a remote cluster API Key.
 
 ### RemoteClusterAccess  [#remoteclusteraccess]
 
-RemoteClusterAccess models the API key specification as documented in https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-cross-cluster-api-key
+RemoteClusterAccess models the API key specification as documented in https://www.elastic.co/docs/api/elasticsearch/operation/operation-security-create-cross-cluster-api-key
 
 :::{admonition} Appears In:
 * [RemoteClusterAPIKey](#remoteclusterapikey)
