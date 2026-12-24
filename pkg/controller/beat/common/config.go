@@ -159,10 +159,7 @@ func buildBeatConfig(
 // getUserConfig extracts the config either from the spec `config` field or from the Secret referenced by spec
 // `configRef` field.
 func getUserConfig(params DriverParams) (*settings.CanonicalConfig, error) {
-	if params.Beat.Spec.Config != nil {
-		return settings.NewCanonicalConfigFrom(params.Beat.Spec.Config.Data)
-	}
-	return common.ParseConfigRef(params, &params.Beat, params.Beat.Spec.ConfigRef, ConfigFileName)
+	return common.ParseUserConfig(params, &params.Beat, params.Beat.Spec.Config, params.Beat.Spec.ConfigRef, ConfigFileName)
 }
 
 func reconcileConfig(

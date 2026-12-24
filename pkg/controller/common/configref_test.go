@@ -191,6 +191,88 @@ func TestParseConfigRef(t *testing.T) {
 	}
 }
 
+func TestParseUserConfig(t *testing.T) {
+	// any resource Kind would work here (eg. Beat, Agent, etc.)
+	resNsn := types.NamespacedName{Namespace: "ns", Name: "resource"}
+	res := corev1.ConfigMap{Namespace: resNsn.Namespace, Name: resNsn.Name}
+	watchName := ConfigRefWatchName(resNsn)
+
+	tests := []struct {
+		name            string
+		config          *commonv1.Config
+		configRef       *commonv1.ConfigSource
+		runtimeObjs     []client.Object
+		existingWatches []string
+		want            *settings.CanonicalConfig
+		wantErr         bool
+		wantWatches     []string
+	}{
+		{
+			name: "no user config",
+			want: nil,
+		},
+		{
+			name:            "no user config - removes the watch of a previous configRef",
+			existingWatches: []string{watchName},
+			want:            nil,
+		},
+		{
+			name:   "config populated",
+			config: &commonv1.Config{Data: map[string]any{"config": "true"}},
+			want:   settings.MustParseConfig([]byte(`config: "true"`)),
+		},
+		{
+			name:            "config populated - removes the watch of a previous configRef",
+			config:          &commonv1.Config{Data: map[string]any{"config": "true"}},
+			existingWatches: []string{watchName},
+			want:            settings.MustParseConfig([]byte(`config: "true"`)),
+		},
+		{
+			name:            "config and configRef populated - config wins and the configRef watch is removed",
+			config:          &commonv1.Config{Data: map[string]any{"config": "true"}},
+			configRef:       &commonv1.ConfigSource{SecretName: "my-secret"},
+			existingWatches: []string{watchName},
+			want:            settings.MustParseConfig([]byte(`config: "true"`)),
+		},
+		{
+			name:        "configRef populated - no secret",
+			configRef:   &commonv1.ConfigSource{SecretName: "my-secret"},
+			wantErr:     true,
+			wantWatches: []string{watchName},
+		},
+		{
+			name:      "configRef populated",
+			configRef: &commonv1.ConfigSource{SecretName: "my-secret"},
+			runtimeObjs: []client.Object{
+				&corev1.Secret{
+					Namespace: "ns",
+					Name:      "my-secret",
+					Data:      map[string][]byte{"configFile.yml": []byte(`config: "true"`)},
+				},
+			},
+			want:        settings.MustParseConfig([]byte(`config: "true"`)),
+			wantWatches: []string{watchName},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := watches.NewDynamicWatches("testCtr")
+			for _, existingWatch := range tt.existingWatches {
+				require.NoError(t, w.Secrets.AddHandler(watches.NamedWatch[*corev1.Secret]{Name: existingWatch}))
+			}
+			d := fakeDriver{
+				client:   k8s.NewFakeClient(tt.runtimeObjs...),
+				watches:  w,
+				recorder: toolsevents.NewFakeRecorder(10),
+			}
+			got, err := ParseUserConfig(d, &res, tt.config, tt.configRef, "configFile.yml")
+			require.Equal(t, tt.wantErr, err != nil)
+			require.Equal(t, tt.want, got)
+			require.ElementsMatch(t, tt.wantWatches, w.Secrets.Registrations())
+		})
+	}
+}
+
 func TestParseConfigMapOrSecretRefToConfig(t *testing.T) {
 	resNsn := types.NamespacedName{Namespace: "ns", Name: "resource"}
 	res := corev1.ConfigMap{Namespace: resNsn.Namespace, Name: resNsn.Name}

@@ -45,6 +45,25 @@ func ParseConfigRef(
 	return (*settings.CanonicalConfig)(parsed), nil
 }
 
+// ParseUserConfig returns the user config from `config` if set, otherwise from the Secret referenced in `configRef`.
+// The `configRef` watch is removed when `config` is set.
+func ParseUserConfig(
+	driver driver.Interface,
+	resource runtime.Object, // eg. Beat, Agent
+	config *commonv1.Config,
+	configRef *commonv1.ConfigSource,
+	secretKey string, // retrieve config data from that entry in the secret
+) (*settings.CanonicalConfig, error) {
+	if config != nil {
+		// remove the watch of a previous `configRef`
+		if _, err := ParseConfigRef(driver, resource, nil, secretKey); err != nil {
+			return nil, err
+		}
+		return settings.NewCanonicalConfigFrom(config.Data)
+	}
+	return ParseConfigRef(driver, resource, configRef, secretKey)
+}
+
 // ParseConfigRefToConfig retrieves the content of a secret referenced in `configRef`, sets up dynamic watches for that secret,
 // and parses the secret content into ucfg.Config.
 func ParseConfigRefToConfig(
