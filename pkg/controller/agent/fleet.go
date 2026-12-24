@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -18,7 +19,6 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
-	"github.com/pkg/errors"
 	"go.elastic.co/apm/module/apmhttp/v2"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -44,6 +44,21 @@ var (
 	errNoMatchingTokenFound      = errors.New("no matching active enrollment token found")
 	errPolicyRevisionNotDeployed = errors.New("the current revision of the agent policy is not deployed yet")
 )
+
+// policyRevisionNotDeployedError reports the revision of the agent policy that Fleet has not deployed yet. It matches
+// errPolicyRevisionNotDeployed.
+type policyRevisionNotDeployedError struct {
+	policyID string
+	revision int
+}
+
+func (e policyRevisionNotDeployedError) Error() string {
+	return fmt.Sprintf("%s: policy %s, revision %d", errPolicyRevisionNotDeployed, e.policyID, e.revision)
+}
+
+func (e policyRevisionNotDeployedError) Unwrap() error {
+	return errPolicyRevisionNotDeployed
+}
 
 // EnrollmentAPIKeyResult wrapper for a single result in the Fleet API.
 type EnrollmentAPIKeyResult struct {
@@ -105,13 +120,11 @@ type fleetAPI struct {
 	kibanaVersion string
 	spacePrefix   string
 	log           logr.Logger
-	agent         *agentv1alpha1.Agent
-	eventRecorder toolsevents.EventRecorder
 }
 
 func newFleetAPI(
 	dialer net.Dialer,
-	agent *agentv1alpha1.Agent,
+	agent agentv1alpha1.Agent,
 	settings connectionSettings,
 	logger logr.Logger,
 	eventRecorder toolsevents.EventRecorder,
@@ -128,7 +141,7 @@ func newFleetAPI(
 	case nonDefaultSpace:
 		const message = "Kibana version does not support space-scoped Fleet APIs"
 		logger.Info(message, "space_id", spaceID, "kibana_version", settings.version)
-		k8s.EmitEvent(eventRecorder, agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionValidation, message)
+		k8s.EmitEvent(eventRecorder, &agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionValidation, message)
 	}
 
 	return fleetAPI{
@@ -143,8 +156,6 @@ func newFleetAPI(
 		password:      settings.credentials.Password,
 		spacePrefix:   spacePrefix,
 		log:           logger,
-		agent:         agent,
-		eventRecorder: eventRecorder,
 	}
 }
 
@@ -301,7 +312,7 @@ func (f fleetAPI) elasticsearchOutputs(ctx context.Context, policyID, esURL stri
 					"policy_id", policyID, "revision", result.Revision, "cached_revision", cached.Revision)
 				return cached, nil
 			}
-			return fleetOutputs{}, fmt.Errorf("%w: policy %s, revision %d", errPolicyRevisionNotDeployed, policyID, result.Revision)
+			return fleetOutputs{}, policyRevisionNotDeployedError{policyID: policyID, revision: result.Revision}
 		}
 		return fleetOutputs{}, err
 	}
@@ -317,9 +328,7 @@ func (f fleetAPI) elasticsearchOutputs(ctx context.Context, policyID, esURL stri
 		output, err := parsePolicyOutput(fullPolicy.Item.Outputs[key])
 		if err != nil {
 			// the output is owned by Fleet: do not block the reconciliation, roll the Pods on rotation instead
-			f.log.V(1).Info("Cannot parse the output of the compiled agent policy, certificate reloading is considered disabled", "output", key, "error", err.Error())
-			k8s.EmitEventf(f.eventRecorder, f.agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionPolicyRetrieval,
-				"Cannot parse output %q of the compiled agent policy, certificate reloading is considered disabled: %v", key, err)
+			result.parseErr = errors.Join(result.parseErr, fmt.Errorf("cannot parse output %q of the compiled agent policy: %w", key, err))
 			result.ReloadDisabled = true
 			continue
 		}
@@ -371,6 +380,9 @@ type fleetOutputs struct {
 	CAKeys []string `json:"caKeys,omitempty"`
 	// ReloadDisabled is true when an Elasticsearch output of the compiled policy disables certificate reloading.
 	ReloadDisabled bool `json:"reloadDisabled,omitempty"`
+	// parseErr reports the outputs of the compiled policy that cannot be parsed, which disable certificate reloading. It
+	// is not stored on the config Secret, so it is only set when the compiled policy is read.
+	parseErr error
 }
 
 // sameSource returns true when the outputs were looked up from the same Fleet API, for the same agent policy and
@@ -433,7 +445,7 @@ func maybeReconcileFleetEnrollment(params Params, lookupOutputs bool, esURL stri
 
 	api := newFleetAPI(
 		params.OperatorParams.Dialer,
-		&params.Agent,
+		params.Agent,
 		kbConnectionSettings,
 		log,
 		params.EventRecorder,
@@ -444,11 +456,17 @@ func maybeReconcileFleetEnrollment(params Params, lookupOutputs bool, esURL stri
 	var outputs fleetOutputs
 	if err == nil && lookupOutputs {
 		outputs, err = api.elasticsearchOutputs(params.Context, token.PolicyID, esURL, cachedFleetOutputs(params))
+		if err == nil && outputs.parseErr != nil {
+			message := fmt.Sprintf("Certificate reloading is considered disabled: %v", outputs.parseErr)
+			log.V(1).Info(message)
+			k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionPolicyRetrieval, message)
+		}
 	}
+	notDeployed, isNotDeployed := errors.AsType[policyRevisionNotDeployedError](err)
 	switch {
-	case errors.Is(err, errPolicyRevisionNotDeployed):
+	case isNotDeployed:
 		// no outputs were looked up at a previous revision either: wait for Fleet to deploy the policy before reconciling the Pods
-		message := fmt.Sprintf("ECK is waiting for Fleet to deploy the agent policy. %s", err.Error())
+		message := fmt.Sprintf("ECK is waiting for Fleet to deploy revision %d of agent policy %s", notDeployed.revision, notDeployed.policyID)
 		log.Info(message)
 		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonDelayed, events.EventActionPolicyRetrieval, message)
 		result.WithRequeue()

@@ -59,7 +59,7 @@ func Test_newFleetAPI_spacePrefix(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			agent := v1alpha1.Agent{Spec: v1alpha1.AgentSpec{SpaceID: tt.spaceID}}
 			fakeRecorder := toolsevents.NewFakeRecorder(10)
-			api := newFleetAPI(&net.Dialer{}, &agent, connectionSettings{host: "https://kb", version: tt.kibanaVersion}, ulog.Log, fakeRecorder)
+			api := newFleetAPI(&net.Dialer{}, agent, connectionSettings{host: "https://kb", version: tt.kibanaVersion}, ulog.Log, fakeRecorder)
 			if api.spacePrefix != tt.want {
 				t.Errorf("spacePrefix = %q, want %q", api.spacePrefix, tt.want)
 			}
@@ -391,11 +391,10 @@ func mockFleetResponsesWithSpace(rs map[request]response, spaceID string) *mockF
 		client: &http.Client{
 			Transport: RoundTripFunc(fn),
 		},
-		spacePrefix:   spacePrefix,
-		log:           ulog.Log,
-		eventRecorder: toolsevents.NewFakeRecorder(10),
-		callLog:       callLog,
-		requests:      rs,
+		spacePrefix: spacePrefix,
+		log:         ulog.Log,
+		callLog:     callLog,
+		requests:    rs,
 	}
 }
 
@@ -420,10 +419,10 @@ func Test_fleetAPI_elasticsearchOutputs(t *testing.T) {
 		// cached are the outputs stored by a previous reconciliation
 		cached fleetOutputs
 		// wantCached is true when the cached outputs are returned without reading the compiled policy
-		wantCached       bool
-		want             fleetOutputs
-		wantErr          error
-		wantWarningEvent bool
+		wantCached   bool
+		want         fleetOutputs
+		wantErr      error
+		wantParseErr bool
 	}{
 		{
 			name:    "no Elasticsearch URL",
@@ -547,10 +546,10 @@ func Test_fleetAPI_elasticsearchOutputs(t *testing.T) {
 			want:    fleetOutputs{CAKeys: []string{"es-output"}},
 		},
 		{
-			name:             "Elasticsearch output with unparseable OTel exporter endpoints",
-			outputs:          map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.endpoints":[{"invalid":true}]}`, "es-output": esOutput},
-			want:             fleetOutputs{ReloadDisabled: true},
-			wantWarningEvent: true,
+			name:         "Elasticsearch output with unparseable OTel exporter endpoints",
+			outputs:      map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"otel.exporter.endpoints":[{"invalid":true}]}`, "es-output": esOutput},
+			want:         fleetOutputs{ReloadDisabled: true},
+			wantParseErr: true,
 		},
 		{
 			// an empty list keeps the system CA roots, the mounted CA would replace them
@@ -616,10 +615,10 @@ func Test_fleetAPI_elasticsearchOutputs(t *testing.T) {
 			want:    fleetOutputs{ReloadDisabled: true},
 		},
 		{
-			name:             "remote Elasticsearch output that cannot be unpacked",
-			outputs:          map[string]string{"default": esOutput, "remote-output": `{"type":"remote_elasticsearch","hosts":["https://external.example.com:9243"],"ssl":"invalid"}`},
-			want:             fleetOutputs{ReloadDisabled: true},
-			wantWarningEvent: true,
+			name:         "remote Elasticsearch output that cannot be unpacked",
+			outputs:      map[string]string{"default": esOutput, "remote-output": `{"type":"remote_elasticsearch","hosts":["https://external.example.com:9243"],"ssl":"invalid"}`},
+			want:         fleetOutputs{ReloadDisabled: true},
+			wantParseErr: true,
 		},
 		{
 			name:    "remote Elasticsearch output targeting the Elasticsearch cluster",
@@ -632,16 +631,16 @@ func Test_fleetAPI_elasticsearchOutputs(t *testing.T) {
 			want:    fleetOutputs{CAKeys: []string{"default"}},
 		},
 		{
-			name:             "CA list that cannot be unpacked",
-			outputs:          map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.certificate_authorities":[{"path":"/some/ca.crt"}]}`},
-			want:             fleetOutputs{ReloadDisabled: true},
-			wantWarningEvent: true,
+			name:         "CA list that cannot be unpacked",
+			outputs:      map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl.certificate_authorities":[{"path":"/some/ca.crt"}]}`},
+			want:         fleetOutputs{ReloadDisabled: true},
+			wantParseErr: true,
 		},
 		{
-			name:             "output that cannot be unpacked",
-			outputs:          map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl":"invalid"}`},
-			want:             fleetOutputs{ReloadDisabled: true},
-			wantWarningEvent: true,
+			name:         "output that cannot be unpacked",
+			outputs:      map[string]string{"default": `{"type":"elasticsearch","hosts":["https://es:9200"],"ssl":"invalid"}`},
+			want:         fleetOutputs{ReloadDisabled: true},
+			wantParseErr: true,
 		},
 		{
 			name:    "non-Elasticsearch output that cannot be unpacked",
@@ -755,8 +754,6 @@ func Test_fleetAPI_elasticsearchOutputs(t *testing.T) {
 				requests[request{"GET", "/api/fleet/agent_policies/p/full"}] = response{code: 404, body: `{"statusCode":404,"error":"Not Found","message":"Agent policy not found"}`}
 			}
 			api := mockFleetResponses(requests)
-			recorder := toolsevents.NewFakeRecorder(10)
-			api.eventRecorder = recorder
 			var gotRevisions []string
 			transport := api.client.Transport
 			api.client.Transport = RoundTripFunc(func(req *http.Request) *http.Response {
@@ -785,13 +782,10 @@ func Test_fleetAPI_elasticsearchOutputs(t *testing.T) {
 					want.Revision = 3
 				}
 			}
+			require.Equal(t, tt.wantParseErr, got.parseErr != nil, "parse error: %v", got.parseErr)
+			// the parse error is checked above, the remaining fields are compared as a whole
+			got.parseErr = nil
 			assert.Equal(t, want, got)
-			if tt.wantWarningEvent {
-				require.Len(t, recorder.Events, 1)
-				require.Contains(t, <-recorder.Events, "Warning Validation")
-			} else {
-				require.Empty(t, recorder.Events)
-			}
 		})
 	}
 }
@@ -961,7 +955,7 @@ func Test_maybeReconcileFleetEnrollment_policyRevisionNotDeployed(t *testing.T) 
 			}
 			require.Len(t, gotEvents, tt.wantEvents)
 			for _, e := range gotEvents {
-				require.Contains(t, e, "Warning Delayed ECK is waiting for Fleet to deploy the agent policy. the current revision of the agent policy is not deployed yet: policy p, revision 3")
+				require.Contains(t, e, "Warning Delayed ECK is waiting for Fleet to deploy revision 3 of agent policy p")
 			}
 		})
 	}
