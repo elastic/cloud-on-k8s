@@ -687,3 +687,77 @@ func Test_internalReconcile_clientAuth(t *testing.T) {
 		})
 	}
 }
+
+func Test_internalReconcile_certificateWatches(t *testing.T) {
+	scheme.SetupScheme()
+	certRotation := certificates.RotationParams{Validity: 24 * time.Hour, RotateBefore: time.Hour}
+
+	tests := []struct {
+		name        string
+		disableTLS  bool
+		fleetServer bool
+	}{
+		{
+			name:        "TLS disabled: the certificate watches are removed",
+			disableTLS:  true,
+			fleetServer: true,
+		},
+		{
+			name:        "not a Fleet Server anymore: the certificate watches are removed",
+			fleetServer: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agentObj := &agentv1alpha1.Agent{
+				Name: "agent", Namespace: "test",
+				Spec: agentv1alpha1.AgentSpec{
+					Version:            "9.5.0",
+					FleetServerEnabled: tt.fleetServer,
+					Mode:               agentv1alpha1.AgentFleetMode,
+					Deployment:         &agentv1alpha1.DeploymentSpec{},
+				},
+			}
+			if !tt.fleetServer {
+				agentObj.Spec.Mode = agentv1alpha1.AgentStandaloneMode
+			}
+			if tt.disableTLS {
+				agentObj.Spec.HTTP.TLS.SelfSignedCertificate = &commonv1.SelfSignedCertificate{Disabled: true}
+			}
+			owner := k8s.ExtractNamespacedName(agentObj)
+
+			// watches registered by a previous reconciliation with TLS and Fleet Server enabled
+			dynamicWatches := watches.NewDynamicWatches("testCtr")
+			certWatchKey := certificates.CertificateWatchKey(Namer, owner)
+			additionalCAsWatchKey := certificates.AdditionalCAWatchKey(Namer, owner)
+			require.NoError(t, dynamicWatches.Secrets.AddHandler(watches.NamedWatch[*corev1.Secret]{
+				Name:    certWatchKey,
+				Watched: []types.NamespacedName{{Namespace: owner.Namespace, Name: "custom-cert"}},
+				Watcher: owner,
+			}))
+			require.NoError(t, dynamicWatches.ConfigMaps.AddHandler(watches.NamedWatch[*corev1.ConfigMap]{
+				Name:    additionalCAsWatchKey,
+				Watched: []types.NamespacedName{{Namespace: owner.Namespace, Name: "additional-cas"}},
+				Watcher: owner,
+			}))
+
+			_, _ = internalReconcile(Params{
+				Context:        t.Context(),
+				Client:         k8s.NewFakeClient(agentObj),
+				Watches:        dynamicWatches,
+				EventRecorder:  toolsevents.NewFakeRecorder(10),
+				Agent:          *agentObj,
+				AgentVersion:   version.MustParse(agentObj.Spec.Version),
+				Status:         agentv1alpha1.AgentStatus{},
+				LicenseChecker: commonlicense.MockLicenseChecker{EnterpriseEnabled: true},
+				OperatorParams: operator.Parameters{
+					CACertRotation: certRotation,
+					CertRotation:   certRotation,
+				},
+			})
+
+			assert.NotContains(t, dynamicWatches.Secrets.Registrations(), certWatchKey, "unexpected certificate watch")
+			assert.NotContains(t, dynamicWatches.ConfigMaps.Registrations(), additionalCAsWatchKey, "unexpected additional CAs watch")
+		})
+	}
+}
