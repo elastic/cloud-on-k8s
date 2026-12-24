@@ -1,0 +1,81 @@
+suite: test operator cluster role
+templates:
+  - templates/cluster-roles.yaml
+tests:
+  - it: should only create and update events
+    asserts:
+      - documentIndex: 0
+        isKind:
+          of: ClusterRole
+      - documentIndex: 0
+        contains:
+          path: rules
+          content:
+            apiGroups:
+              - ""
+              - events.k8s.io
+            resources:
+              - events
+            verbs:
+              - create
+              - update
+              - patch
+      - documentIndex: 0
+        contains:
+          path: rules
+          content:
+            apiGroups:
+              - ""
+            resources:
+              - pods
+              - persistentvolumeclaims
+              - secrets
+              - services
+              - configmaps
+            verbs:
+              - get
+              - list
+              - watch
+              - create
+              - update
+              - patch
+              - delete
+  - it: should only read and patch the validating webhook configuration
+    asserts:
+      - documentIndex: 0
+        contains:
+          path: rules
+          content:
+            apiGroups:
+              - admissionregistration.k8s.io
+            resources:
+              - validatingwebhookconfigurations
+            verbs:
+              - get
+              - list
+              - watch
+              - patch
+  - it: should not delete package registries
+    asserts:
+      - documentIndex: 0
+        contains:
+          path: rules
+          content:
+            apiGroups:
+              - packageregistry.k8s.elastic.co
+            resources:
+              - packageregistries
+              - packageregistries/status
+              - packageregistries/finalizers
+            verbs:
+              - get
+              - list
+              - watch
+              - create
+              - update
+              - patch
+  - it: should not grant access to endpoints
+    asserts:
+      - documentIndex: 0
+        notExists:
+          path: rules[*].resources[?(@ == "endpoints")]

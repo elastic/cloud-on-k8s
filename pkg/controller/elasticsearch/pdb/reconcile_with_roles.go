@@ -224,7 +224,7 @@ func getRolesFromStatefulSet(statefulSet appsv1.StatefulSet) ([]esv1.NodeRole, e
 func createPDBForStatefulSets(
 	ctx context.Context,
 	es esv1.Elasticsearch,
-	// role is the role used to determine the maxUnavailable value.
+	// role is the role used to determine the minAvailable value.
 	role esv1.NodeRole,
 	// statefulSets are the statefulSets grouped into this pdb.
 	statefulSets []appsv1.StatefulSet,
@@ -276,8 +276,15 @@ func buildRoleSpecificPDBSpec(
 	// Get the allowed disruptions for this role based on cluster health and role type
 	allowedDisruptions := allowedDisruptionsForRole(ctx, es, role, allStatefulSets)
 
+	// Express the allowed disruptions as minAvailable rather than maxUnavailable: managed Kubernetes upgrade
+	// pre-checks (e.g. AKS) reject PDBs with maxUnavailable set to 0.
+	// Note: when allowedDisruptions is 0 (e.g. red or unknown health, or yellow health for data roles),
+	// minAvailable equals the expected pod count. This still blocks evictions (and node drains) by design,
+	// as evicting from an unhealthy cluster risks data availability.
+	minAvailable := max(0, statefulSets.ExpectedNodeCount()-allowedDisruptions)
+
 	spec := policyv1.PodDisruptionBudgetSpec{
-		MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: allowedDisruptions},
+		MinAvailable: &intstr.IntOrString{Type: intstr.Int, IntVal: minAvailable},
 	}
 
 	// Get StatefulSet names for the selector

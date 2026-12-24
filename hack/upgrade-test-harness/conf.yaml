@@ -86,6 +86,9 @@ testParams:
   - name: v350
     operatorVersion: 3.5.0
     stackVersion: 9.5.0
+  - name: v360
+    operatorVersion: 3.6.0
+    stackVersion: 9.6.0
   - name: upcoming
-    operatorVersion: 3.6.0-SNAPSHOT
-    stackVersion: 9.6.0-SNAPSHOT
+    operatorVersion: 3.7.0-SNAPSHOT
+    stackVersion: 9.7.0-SNAPSHOT

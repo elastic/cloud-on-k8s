@@ -1567,7 +1567,7 @@ RemoteCluster declares a remote Elasticsearch cluster connection.
 | --- | --- |
 | *`name`* __string__ | Name is the name of the remote cluster as it is set in the Elasticsearch settings.<br>The name is expected to be unique for each remote clusters. |
 | *`elasticsearchRef`* __[LocalObjectSelector](#localobjectselector)__ | ElasticsearchRef is a reference to an Elasticsearch cluster running within the same k8s cluster. |
-| *`apiKey`* __[RemoteClusterAPIKey](#remoteclusterapikey)__ | APIKey can be used to enable remote cluster access using Cross-Cluster API keys: https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-cross-cluster-api-key |
+| *`apiKey`* __[RemoteClusterAPIKey](#remoteclusterapikey)__ | APIKey can be used to enable remote cluster access using Cross-Cluster API keys: https://www.elastic.co/docs/api/elasticsearch/operation/operation-security-create-cross-cluster-api-key |
 
 
 ### RemoteClusterAPIKey  [#remoteclusterapikey]
@@ -1586,7 +1586,7 @@ RemoteClusterAPIKey defines a remote cluster API Key.
 
 ### RemoteClusterAccess  [#remoteclusteraccess]
 
-RemoteClusterAccess models the API key specification as documented in https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-cross-cluster-api-key
+RemoteClusterAccess models the API key specification as documented in https://www.elastic.co/docs/api/elasticsearch/operation/operation-security-create-cross-cluster-api-key
 
 :::{admonition} Appears In:
 * [RemoteClusterAPIKey](#remoteclusterapikey)
@@ -2216,7 +2216,7 @@ Logstash is the Schema for the logstashes API
 | --- | --- |
 | *`name`* __string__ |  |
 | *`service`* __[ServiceTemplate](#servicetemplate)__ | Service defines the template for the associated Kubernetes Service object. |
-| *`tls`* __[TLSOptions](#tlsoptions)__ | TLS defines options for configuring TLS for HTTP. |
+| *`tls`* __[TLSOptions](#tlsoptions)__ | TLS defines options for configuring TLS.<br>Logstash uses a single certificate, which is issued according to the TLS options of the `api` Service.<br>For any other Service, only `selfSignedCertificate` is taken into account: unless it is disabled,<br>its `subjectAltNames` and the DNS names and IP addresses of the Service are added to that certificate,<br>so that it can also be used by the Logstash inputs exposed through the Service. The certificate and its key<br>are available in the Logstash container in the `/mnt/elastic-internal/http-certs` directory.<br>`certificate` and `certificateAuthorities` are ignored for Services other than `api`.<br>If the `tls.certificate` Secret of the `api` Service contains a certificate (`tls.crt`, `tls.key`), it is used<br>as it is and nothing is added to it for the other Services. If it only contains a CA (`ca.crt`, `ca.key`),<br>the certificate is issued from this CA and includes the names of the other Services.<br>If TLS is disabled for the `api` Service only, a certificate is still issued for the other Services:<br>disable the self-signed certificate of each Service to have no certificate. |
 
 
 ### LogstashSpec  [#logstashspec]

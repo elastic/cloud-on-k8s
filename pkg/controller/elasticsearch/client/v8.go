@@ -31,7 +31,7 @@ func (c *clientV8) SyncedFlush(_ context.Context) error {
 
 func (c *clientV8) GetClusterState(ctx context.Context) (ClusterState, error) {
 	var response ClusterState
-	err := c.get(ctx, "/_cluster/state", &response)
+	err := c.get(ctx, "/_cluster/state/metadata?filter_path="+clusterStateFilterPath, &response)
 	return response, err
 }
 

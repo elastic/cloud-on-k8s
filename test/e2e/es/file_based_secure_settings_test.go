@@ -102,6 +102,7 @@ func TestFileBasedSecureSettingsFIPS(t *testing.T) {
 		t.Skipf("skipping: file-based secure settings require ES >= %s, got %s",
 			esversion.FileBasedSecureSettingsMinVersion, test.Ctx().ElasticStackVersion)
 	}
+	skipUnlessTestLicenseConfigured(t)
 
 	ctx := t.Context()
 	k := test.NewK8sClientOrFatal()
@@ -126,16 +127,17 @@ func TestFileBasedSecureSettingsFIPS(t *testing.T) {
 		}).
 		WithESSecureSettings(secureSettingsSecret.Name).
 		WithAnnotation(esv1.FileBasedSecureSettingsAnnotation, "true")
+	bWithLicense := test.LicenseTestBuilder(b)
 
 	podUIDs := map[types.UID]struct{}{}
 	var versionBeforeUpdate int64 = -1
 
 	test.StepList{}.
 		WithStep(createSourceSecretStep(ctx, k, &secureSettingsSecret)).
-		WithSteps(b.InitTestSteps(k)).
+		WithSteps(bWithLicense.InitTestSteps(k)).
 		WithStep(deleteFIPSKeystoreSecretStep(k, b.Elasticsearch)).
-		WithSteps(b.CreationTestSteps(k)).
-		WithSteps(test.CheckTestSteps(b, k)).
+		WithSteps(bWithLicense.CreationTestSteps(k)).
+		WithSteps(test.CheckTestSteps(bWithLicense, k)).
 		WithSteps(test.StepList{
 			checkKeystoreInitContainerAbsent(ctx, k, b),
 			checkFIPSKeystoreSecretAbsentStep(k, b.Elasticsearch),
@@ -152,7 +154,7 @@ func TestFileBasedSecureSettingsFIPS(t *testing.T) {
 			checkFIPSKeystoreSecretCreatedStep(k, b.Elasticsearch),
 			deleteSourceSecretStep(ctx, k, &secureSettingsSecret),
 		}).
-		WithSteps(b.DeletionTestSteps(k)).
+		WithSteps(bWithLicense.DeletionTestSteps(k)).
 		RunSequential(t)
 }
 

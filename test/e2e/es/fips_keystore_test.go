@@ -50,6 +50,16 @@ func skipUnlessFIPSKeystoreStackVersion(t *testing.T) {
 	}
 }
 
+// skipUnlessTestLicenseConfigured skips when no test license is configured. Elasticsearch only allows FIPS mode with a
+// Platinum, Enterprise or Trial license, and enforces it when a node joins the cluster, including when a restarted node
+// elects itself, so FIPS tests must run with an Enterprise license installed (see test.LicenseTestBuilder).
+func skipUnlessTestLicenseConfigured(t *testing.T) {
+	t.Helper()
+	if test.Ctx().TestLicense == "" {
+		t.Skip("Skipping test: FIPS mode requires an Enterprise license and no test license is configured")
+	}
+}
+
 // skipUnlessStackConfigPolicySupported skips when StackConfigPolicy is not available
 // in the current E2E environment.
 func skipUnlessStackConfigPolicySupported(t *testing.T) {
@@ -67,6 +77,7 @@ func skipUnlessStackConfigPolicySupported(t *testing.T) {
 
 func TestFIPSKeystoreManagedResources(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
+	skipUnlessTestLicenseConfigured(t)
 	k := test.NewK8sClientOrFatal()
 	b := elasticsearch.NewBuilder("test-fips-ks-managed").
 		WithESMasterDataNodes(1, elasticsearch.DefaultResources).
@@ -76,15 +87,16 @@ func TestFIPSKeystoreManagedResources(t *testing.T) {
 				fipsSetting: true,
 			},
 		})
+	bWithLicense := test.LicenseTestBuilder(b)
 
 	steps := test.StepList{}.
-		WithSteps(b.InitTestSteps(k)).
+		WithSteps(bWithLicense.InitTestSteps(k)).
 		WithStep(deleteFIPSKeystoreSecretStep(k, b.Elasticsearch)).
-		WithSteps(b.CreationTestSteps(k)).
-		WithSteps(test.CheckTestSteps(b, k)).
+		WithSteps(bWithLicense.CreationTestSteps(k)).
+		WithSteps(test.CheckTestSteps(bWithLicense, k)).
 		WithStep(checkFIPSKeystoreSecretCreatedStep(k, b.Elasticsearch)).
 		WithStep(checkFIPSPodTemplateInjectedStep(k, b.Elasticsearch, false)).
-		WithSteps(b.DeletionTestSteps(k)).
+		WithSteps(bWithLicense.DeletionTestSteps(k)).
 		WithStep(checkFIPSKeystoreSecretDeletedStep(k, b.Elasticsearch))
 
 	steps.RunSequential(t)
@@ -92,6 +104,7 @@ func TestFIPSKeystoreManagedResources(t *testing.T) {
 
 func TestFIPSKeystoreUserOverrideSkipsManagement(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
+	skipUnlessTestLicenseConfigured(t)
 	k := test.NewK8sClientOrFatal()
 
 	const (
@@ -112,6 +125,7 @@ func TestFIPSKeystoreUserOverrideSkipsManagement(t *testing.T) {
 		}).
 		WithSecretVolumeMountForElasticsearch(passphraseVolumeName, passphraseSecretName, passphraseMountPath).
 		WithEnvironmentVariable("KEYSTORE_PASSWORD_FILE", userPassphraseFile)
+	bWithLicense := test.LicenseTestBuilder(b)
 
 	steps := test.StepList{}.
 		WithStep(test.Step{
@@ -130,13 +144,13 @@ func TestFIPSKeystoreUserOverrideSkipsManagement(t *testing.T) {
 				return k.CreateOrUpdate(&sec)
 			}),
 		}).
-		WithSteps(b.InitTestSteps(k)).
+		WithSteps(bWithLicense.InitTestSteps(k)).
 		WithStep(deleteFIPSKeystoreSecretStep(k, b.Elasticsearch)).
-		WithSteps(b.CreationTestSteps(k)).
-		WithSteps(test.CheckTestSteps(b, k)).
+		WithSteps(bWithLicense.CreationTestSteps(k)).
+		WithSteps(test.CheckTestSteps(bWithLicense, k)).
 		WithStep(checkFIPSKeystoreSecretAbsentStep(k, b.Elasticsearch)).
 		WithStep(checkFIPSPodTemplateInjectedStep(k, b.Elasticsearch, true)).
-		WithSteps(b.DeletionTestSteps(k)).
+		WithSteps(bWithLicense.DeletionTestSteps(k)).
 		WithStep(test.Step{
 			Name: fmt.Sprintf("Delete secret %s/%s", b.Elasticsearch.Namespace, passphraseSecretName),
 			Test: test.Eventually(func() error {
@@ -156,6 +170,7 @@ func TestFIPSKeystoreUserOverrideSkipsManagement(t *testing.T) {
 
 func TestFIPSKeystoreSecretDeletedWhenFIPSDisabled(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
+	skipUnlessTestLicenseConfigured(t)
 	k := test.NewK8sClientOrFatal()
 	b := elasticsearch.NewBuilder("test-fips-ks-off-cleans-secret").
 		WithESMasterDataNodes(1, elasticsearch.DefaultResources).
@@ -164,12 +179,13 @@ func TestFIPSKeystoreSecretDeletedWhenFIPSDisabled(t *testing.T) {
 				fipsSetting: true,
 			},
 		})
+	bWithLicense := test.LicenseTestBuilder(b)
 
 	steps := test.StepList{}.
-		WithSteps(b.InitTestSteps(k)).
+		WithSteps(bWithLicense.InitTestSteps(k)).
 		WithStep(deleteFIPSKeystoreSecretStep(k, b.Elasticsearch)).
-		WithSteps(b.CreationTestSteps(k)).
-		WithSteps(test.CheckTestSteps(b, k)).
+		WithSteps(bWithLicense.CreationTestSteps(k)).
+		WithSteps(test.CheckTestSteps(bWithLicense, k)).
 		WithStep(checkFIPSKeystoreSecretCreatedStep(k, b.Elasticsearch)).
 		WithStep(test.Step{
 			Name: "Disable FIPS mode in Elasticsearch spec",
@@ -190,7 +206,7 @@ func TestFIPSKeystoreSecretDeletedWhenFIPSDisabled(t *testing.T) {
 		}).
 		WithStep(checkFIPSKeystoreSecretDeletedStep(k, b.Elasticsearch)).
 		WithStep(elasticsearch.CheckClusterHealth(b, k)).
-		WithSteps(b.DeletionTestSteps(k))
+		WithSteps(bWithLicense.DeletionTestSteps(k))
 
 	steps.RunSequential(t)
 }
@@ -199,6 +215,7 @@ func TestFIPSKeystoreSecretDeletedWhenFIPSDisabled(t *testing.T) {
 // keystore resources when FIPS mode is enabled by StackConfigPolicy config.
 func TestFIPSKeystoreManagedResourcesFromStackConfigPolicy(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
+	skipUnlessTestLicenseConfigured(t)
 	skipUnlessStackConfigPolicySupported(t)
 
 	k := test.NewK8sClientOrFatal()
@@ -260,6 +277,7 @@ func TestFIPSKeystoreManagedResourcesFromStackConfigPolicy(t *testing.T) {
 // through the password-protected keystore flow when FIPS mode is enabled.
 func TestFIPSKeystoreWithSecureSettings(t *testing.T) {
 	skipUnlessFIPSKeystoreStackVersion(t)
+	skipUnlessTestLicenseConfigured(t)
 
 	k := test.NewK8sClientOrFatal()
 	b := elasticsearch.NewBuilder("test-fips-ks-secure-settings").
@@ -282,6 +300,7 @@ func TestFIPSKeystoreWithSecureSettings(t *testing.T) {
 		},
 	}
 	b = b.WithESSecureSettings(secureSettings.Name)
+	bWithLicense := test.LicenseTestBuilder(b)
 
 	steps := test.StepList{}.
 		WithStep(test.Step{
@@ -290,16 +309,16 @@ func TestFIPSKeystoreWithSecureSettings(t *testing.T) {
 				return k.CreateOrUpdate(&secureSettings)
 			}),
 		}).
-		WithSteps(b.InitTestSteps(k)).
+		WithSteps(bWithLicense.InitTestSteps(k)).
 		WithStep(deleteFIPSKeystoreSecretStep(k, b.Elasticsearch)).
-		WithSteps(b.CreationTestSteps(k)).
-		WithSteps(test.CheckTestSteps(b, k)).
+		WithSteps(bWithLicense.CreationTestSteps(k)).
+		WithSteps(test.CheckTestSteps(bWithLicense, k)).
 		WithStep(checkFIPSKeystoreSecretCreatedStep(k, b.Elasticsearch)).
 		WithStep(checkFIPSPodTemplateInjectedStep(k, b.Elasticsearch, false)).
 		WithStep(elasticsearch.CheckESKeystoreEntries(k, b, []string{
 			secureSettingKey,
 		})).
-		WithSteps(b.DeletionTestSteps(k)).
+		WithSteps(bWithLicense.DeletionTestSteps(k)).
 		WithStep(checkFIPSKeystoreSecretDeletedStep(k, b.Elasticsearch)).
 		WithStep(test.Step{
 			Name: fmt.Sprintf("Delete secret %s/%s", secureSettings.Namespace, secureSettings.Name),

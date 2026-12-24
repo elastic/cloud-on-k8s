@@ -529,7 +529,12 @@ type ShutdownResponse struct {
 	Nodes []NodeShutdown `json:"nodes"`
 }
 
-// ClusterState models the internal representation of the cluster state
+// clusterStateFilterPath is the filter_path that GetClusterState applies to the _cluster/state/metadata API.
+// Keep it in sync with the fields of ClusterState.
+const clusterStateFilterPath = "metadata.reserved_state.file_settings.version,metadata.reserved_state.file_settings.errors"
+
+// ClusterState models the subset of the cluster state returned by GetClusterState.
+// Keep clusterStateFilterPath in sync when adding fields here.
 type ClusterState struct {
 	Metadata Metadata `json:"metadata"`
 }

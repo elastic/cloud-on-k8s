@@ -1,6 +1,6 @@
 # ---------------------------------------------
 # Build the operator binary
-FROM docker.io/library/golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS builder
+FROM docker.io/library/golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS builder
 
 ARG VERSION
 ARG SHA1
@@ -62,7 +62,7 @@ CMD ["manager"]
 # ---------------------------------------------
 # ubi - Image that uses ubi-micro as base
 # https://catalog.redhat.com/en/software/containers/ubi9/ubi-micro/615bdf943f6014fa45ae1b58
-FROM registry.access.redhat.com/ubi9/ubi-micro:9.9-1794478307 AS ubi
+FROM registry.access.redhat.com/ubi9/ubi-micro:9.9-1797409667 AS ubi
 
 ARG VERSION
 
