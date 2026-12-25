@@ -131,7 +131,7 @@ func Test_certificateServices(t *testing.T) {
 			want:       []string{"ls-ls-api", "ls-ls-beats", "ls-ls-udp"},
 		},
 		{
-			name: "API Service first, then contributing Services sorted by name",
+			name: "API Service first, then contributing Services",
 			services: []logstashv1alpha1.LogstashService{
 				{Name: "tcp", TLS: selfSignedTLS(false)},
 				{Name: "disabled", TLS: selfSignedTLS(true)},
@@ -139,7 +139,7 @@ func Test_certificateServices(t *testing.T) {
 				{Name: "beats", TLS: selfSignedTLS(false)},
 			},
 			reconciled: []corev1.Service{svc("ls-ls-tcp"), svc("ls-ls-disabled"), svc("ls-ls-api"), svc("ls-ls-beats")},
-			want:       []string{"ls-ls-api", "ls-ls-beats", "ls-ls-tcp"},
+			want:       []string{"ls-ls-api", "ls-ls-tcp", "ls-ls-beats"},
 		},
 		{
 			name: "API Service is not included if TLS is disabled for it",

@@ -5,6 +5,7 @@
 package certificates
 
 import (
+	"bytes"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/x509"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -323,7 +325,7 @@ func ensureInternalSelfSignedCertificateSecretContents(
 //   - no certificate yet
 //   - certificate has the wrong format
 //   - certificate is invalid according to the CA or expired
-//   - certificate SAN and IP does not match the expected ones
+//   - certificate SAN and IP does not match the expected ones, regardless of their order
 //   - leaf certificate's AKI does not match the current CA's SKI (AKI→SKI chain broken)
 func getHTTPCertificate(
 	ctx context.Context,
@@ -406,15 +408,26 @@ func getHTTPCertificate(
 		return nil
 	}
 
-	if !reflect.DeepEqual(certificate.IPAddresses, validatedTemplate.IPAddresses) {
+	// The order of the SANs has no effect on the TLS verification: do not issue a new certificate if only the order differs.
+	compareIPs := func(a, b net.IP) int { return bytes.Compare(a, b) }
+	if !equalInAnyOrder(certificate.IPAddresses, validatedTemplate.IPAddresses, compareIPs) {
 		return nil
 	}
 
-	if !reflect.DeepEqual(certificate.DNSNames, validatedTemplate.DNSNames) {
+	if !equalInAnyOrder(certificate.DNSNames, validatedTemplate.DNSNames, strings.Compare) {
 		return nil
 	}
 
 	return certificate.Raw
+}
+
+// equalInAnyOrder returns true if a and b contain the same elements, the same number of times, in any order.
+func equalInAnyOrder[T any](a, b []T, compare func(T, T) int) bool {
+	return slices.CompareFunc(
+		slices.SortedFunc(slices.Values(a), compare),
+		slices.SortedFunc(slices.Values(b), compare),
+		compare,
+	) == 0
 }
 
 // createValidatedHTTPCertificateTemplate validates a CSR and creates a certificate template.
