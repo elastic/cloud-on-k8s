@@ -789,6 +789,101 @@ func Test_getHTTPCertificate(t *testing.T) {
 	}
 }
 
+func Test_getHTTPCertificate_SANs(t *testing.T) {
+	type sans struct {
+		spec       []commonv1.SubjectAlternativeName
+		controller []commonv1.SubjectAlternativeName
+		svc        corev1.Service
+	}
+	tls := func(s sans) commonv1.TLSOptions {
+		return commonv1.TLSOptions{SelfSignedCertificate: &commonv1.SelfSignedCertificate{SubjectAlternativeNames: s.spec}}
+	}
+	loadBalancer := func(externalIPs []string, ingress ...corev1.LoadBalancerIngress) corev1.Service {
+		return corev1.Service{
+			Name: "lb", Namespace: "default",
+			Spec:   corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer, ExternalIPs: externalIPs},
+			Status: corev1.ServiceStatus{LoadBalancer: corev1.LoadBalancerStatus{Ingress: ingress}},
+		}
+	}
+
+	tests := []struct {
+		name       string
+		issued     sans
+		expected   sans
+		wantReused bool
+	}{
+		{
+			name:       "order of the SANs in the spec",
+			issued:     sans{spec: []commonv1.SubjectAlternativeName{{DNS: "b.example.com"}, {IP: "10.0.0.2"}, {DNS: "a.example.com"}, {IP: "2001:db8::1"}}},
+			expected:   sans{spec: []commonv1.SubjectAlternativeName{{IP: "2001:db8::1"}, {DNS: "a.example.com"}, {DNS: "b.example.com"}, {IP: "10.0.0.2"}}},
+			wantReused: true,
+		},
+		{
+			name:       "order of the SANs added by the controller",
+			issued:     sans{controller: []commonv1.SubjectAlternativeName{{DNS: "*.nodeset-b.default.svc"}, {DNS: "*.nodeset-a.default.svc"}}},
+			expected:   sans{controller: []commonv1.SubjectAlternativeName{{DNS: "*.nodeset-a.default.svc"}, {DNS: "*.nodeset-b.default.svc"}}},
+			wantReused: true,
+		},
+		{
+			name: "order of the external IPs and of the load balancer ingresses",
+			issued: sans{svc: loadBalancer([]string{"192.0.2.2", "192.0.2.1"},
+				corev1.LoadBalancerIngress{Hostname: "b.lb.example.com"}, corev1.LoadBalancerIngress{IP: "198.51.100.2"},
+				corev1.LoadBalancerIngress{Hostname: "a.lb.example.com"}, corev1.LoadBalancerIngress{IP: "198.51.100.1"})},
+			expected: sans{svc: loadBalancer([]string{"192.0.2.1", "192.0.2.2"},
+				corev1.LoadBalancerIngress{IP: "198.51.100.1"}, corev1.LoadBalancerIngress{Hostname: "a.lb.example.com"},
+				corev1.LoadBalancerIngress{IP: "198.51.100.2"}, corev1.LoadBalancerIngress{Hostname: "b.lb.example.com"})},
+			wantReused: true,
+		},
+		{
+			name:     "different DNS name",
+			issued:   sans{spec: []commonv1.SubjectAlternativeName{{DNS: "a.example.com"}, {DNS: "b.example.com"}}},
+			expected: sans{spec: []commonv1.SubjectAlternativeName{{DNS: "a.example.com"}, {DNS: "c.example.com"}}},
+		},
+		{
+			name:     "different IP address",
+			issued:   sans{spec: []commonv1.SubjectAlternativeName{{IP: "10.0.0.1"}, {IP: "10.0.0.2"}}},
+			expected: sans{spec: []commonv1.SubjectAlternativeName{{IP: "10.0.0.1"}, {IP: "10.0.0.3"}}},
+		},
+		{
+			name:     "additional SAN",
+			issued:   sans{spec: []commonv1.SubjectAlternativeName{{DNS: "a.example.com"}}},
+			expected: sans{spec: []commonv1.SubjectAlternativeName{{DNS: "b.example.com"}, {DNS: "a.example.com"}}},
+		},
+		{
+			name:     "SAN removed",
+			issued:   sans{spec: []commonv1.SubjectAlternativeName{{DNS: "a.example.com"}, {IP: "10.0.0.1"}}},
+			expected: sans{spec: []commonv1.SubjectAlternativeName{{DNS: "a.example.com"}}},
+		},
+		{
+			name:     "same number of SANs with another one repeated",
+			issued:   sans{spec: []commonv1.SubjectAlternativeName{{DNS: "a.example.com"}, {DNS: "a.example.com"}, {DNS: "b.example.com"}}},
+			expected: sans{spec: []commonv1.SubjectAlternativeName{{DNS: "a.example.com"}, {DNS: "b.example.com"}, {DNS: "b.example.com"}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			owner := k8s.ExtractNamespacedName(&testES)
+			template := createValidatedHTTPCertificateTemplate(
+				owner, esv1.ESNamer, tls(tt.issued), tt.issued.controller, []corev1.Service{tt.issued.svc},
+				&x509.CertificateRequest{PublicKeyAlgorithm: x509.RSA, PublicKey: testRSAPrivateKey.Public()}, DefaultCertValidity,
+			)
+			issued, err := testCA.CreateCertificate(*template)
+			require.NoError(t, err)
+
+			got := getHTTPCertificate(
+				t.Context(), owner, esv1.ESNamer, tls(tt.expected), tt.expected.controller,
+				&corev1.Secret{Data: map[string][]byte{CertFileName: EncodePEMCert(issued, testCA.Cert.Raw)}},
+				[]corev1.Service{tt.expected.svc}, testCA, DefaultRotateBefore,
+			)
+			if tt.wantReused {
+				require.Equal(t, issued, got)
+			} else {
+				require.Nil(t, got)
+			}
+		})
+	}
+}
+
 func Test_ensureInternalSelfSignedCertificateSecretContents_UpdatesCAChainWhenLeafIsReused(t *testing.T) {
 	// Build a rotated CA that keeps the same private key + same SKI.
 	// In this setup the existing leaf can still be considered valid by AKI->SKI checks,
