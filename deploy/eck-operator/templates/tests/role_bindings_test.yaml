@@ -1,0 +1,203 @@
+suite: test operator role bindings
+templates:
+  - templates/role-bindings.yaml
+release:
+  namespace: elastic-system
+tests:
+  - it: should grant the leader election lease only in the operator namespace
+    asserts:
+      - hasDocuments:
+          count: 3
+      - documentIndex: 1
+        isKind:
+          of: Role
+      - documentIndex: 1
+        equal:
+          path: metadata.name
+          value: elastic-operator-leader-election
+      - documentIndex: 1
+        equal:
+          path: metadata.namespace
+          value: elastic-system
+      - documentIndex: 1
+        equal:
+          path: rules
+          value:
+            - apiGroups:
+                - coordination.k8s.io
+              resources:
+                - leases
+              verbs:
+                - create
+            - apiGroups:
+                - coordination.k8s.io
+              resources:
+                - leases
+              resourceNames:
+                - elastic-operator-leader
+              verbs:
+                - get
+                - watch
+                - update
+      - documentIndex: 2
+        isKind:
+          of: RoleBinding
+      - documentIndex: 2
+        equal:
+          path: metadata.namespace
+          value: elastic-system
+      - documentIndex: 2
+        equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: elastic-operator-leader-election
+      - documentIndex: 2
+        equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: elastic-operator
+              namespace: elastic-system
+  - it: should not grant leases in managed namespaces
+    set:
+      createClusterScopedResources: false
+      webhook:
+        enabled: false
+      managedNamespaces:
+        - ns-a
+        - ns-b
+    asserts:
+      - hasDocuments:
+          count: 8
+      - documentIndex: 0
+        notExists:
+          path: rules[*].resources[?(@ == "leases")]
+      - documentIndex: 2
+        notExists:
+          path: rules[*].resources[?(@ == "leases")]
+      - documentIndex: 4
+        notExists:
+          path: rules[*].resources[?(@ == "leases")]
+      - documentIndex: 6
+        isKind:
+          of: Role
+      - documentIndex: 6
+        equal:
+          path: metadata.name
+          value: elastic-operator-leader-election
+      - documentIndex: 6
+        equal:
+          path: metadata.namespace
+          value: elastic-system
+      - documentIndex: 6
+        equal:
+          path: rules
+          value:
+            - apiGroups:
+                - coordination.k8s.io
+              resources:
+                - leases
+              verbs:
+                - create
+            - apiGroups:
+                - coordination.k8s.io
+              resources:
+                - leases
+              resourceNames:
+                - elastic-operator-leader
+              verbs:
+                - get
+                - watch
+                - update
+      - documentIndex: 7
+        isKind:
+          of: RoleBinding
+      - documentIndex: 7
+        equal:
+          path: metadata.namespace
+          value: elastic-system
+      - documentIndex: 7
+        equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: elastic-operator-leader-election
+      - documentIndex: 7
+        equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: elastic-operator
+              namespace: elastic-system
+  - it: should grant leases separately when the operator namespace is managed
+    set:
+      createClusterScopedResources: false
+      webhook:
+        enabled: false
+      managedNamespaces:
+        - ns-a
+        - elastic-system
+    asserts:
+      - hasDocuments:
+          count: 6
+      - documentIndex: 0
+        notExists:
+          path: rules[*].resources[?(@ == "leases")]
+      - documentIndex: 2
+        notExists:
+          path: rules[*].resources[?(@ == "leases")]
+      - documentIndex: 4
+        isKind:
+          of: Role
+      - documentIndex: 4
+        equal:
+          path: metadata.name
+          value: elastic-operator-leader-election
+      - documentIndex: 4
+        equal:
+          path: metadata.namespace
+          value: elastic-system
+      - documentIndex: 4
+        equal:
+          path: rules
+          value:
+            - apiGroups:
+                - coordination.k8s.io
+              resources:
+                - leases
+              verbs:
+                - create
+            - apiGroups:
+                - coordination.k8s.io
+              resources:
+                - leases
+              resourceNames:
+                - elastic-operator-leader
+              verbs:
+                - get
+                - watch
+                - update
+      - documentIndex: 5
+        isKind:
+          of: RoleBinding
+      - documentIndex: 5
+        equal:
+          path: metadata.namespace
+          value: elastic-system
+      - documentIndex: 5
+        equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: elastic-operator-leader-election
+      - documentIndex: 5
+        equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: elastic-operator
+              namespace: elastic-system
