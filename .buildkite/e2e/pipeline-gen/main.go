@@ -265,6 +265,9 @@ func newTestsSuite(groupLabel string, fixed Env, mixedLen int, mixed Env) (Tests
 		DiagnosticsDir:   providerDiagnosticsDir[provider],
 		Env:              env,
 	}
+	if diagnosticsDir, ok := lookupEnv(EnvVarDiagnosticsDir, fixed, mixed); ok {
+		t.DiagnosticsDir = diagnosticsDir
+	}
 	if t.DiagnosticsDir != "" {
 		t.Env[EnvVarDiagnosticsDir] = t.DiagnosticsDir
 	}
