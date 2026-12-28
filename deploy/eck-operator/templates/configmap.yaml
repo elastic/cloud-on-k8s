@@ -76,7 +76,7 @@ data:
     {{- else }}
     probes-bind-address: "0"
     {{- end }}
-    {{- with .Values.managedNamespaces }}
+    {{- with ternary (list .Release.Namespace) .Values.managedNamespaces .Values.singleNamespaceMode }}
     namespaces: [{{ join "," . }}]
     {{- end }}
     {{- with .Values.managedNamespaceSelector }}
