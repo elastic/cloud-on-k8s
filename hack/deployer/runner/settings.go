@@ -116,6 +116,9 @@ type OCPSettings struct {
 	// ImpersonateServiceAccount is the service account the deployer impersonates with the user's credentials
 	// when serviceAccount is false.
 	ImpersonateServiceAccount string `yaml:"impersonateServiceAccount,omitempty"`
+	// DiagnosticsDir is the directory where the installer log and log bundles are copied when the cluster
+	// creation fails. No diagnostics are collected when it is empty.
+	DiagnosticsDir string `yaml:"diagnosticsDir,omitempty"`
 	// InfraID is the OCP infrastructure ID, set during cleanup when reconstructing
 	// metadata.json for clusters whose GCS state is missing.
 	InfraID string `yaml:"-"`
