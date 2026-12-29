@@ -431,7 +431,7 @@ func TestAutoOpsESClientCertTrustSource(t *testing.T) {
 
 			trustSources, err := certificates.ListClientCertTrustSources(t.Context(), r.Client, nil)
 			require.NoError(t, err)
-			var gotTrustSources []types.NamespacedName //nolint:prealloc
+			var gotTrustSources []types.NamespacedName
 			for _, ts := range trustSources {
 				require.Equal(t, es.Namespace, ts.Namespace, "trust sources must be published into the ES namespace")
 				origin, _ := certificates.ClientCertTrustSourceOrigin(ts)

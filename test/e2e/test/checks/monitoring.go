@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"testing"
 
 	"k8s.io/apimachinery/pkg/types"
 	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -89,54 +91,45 @@ func (c stackMonitoringChecks) CheckMonitoringMetricsIndex() test.Step {
 	indexPattern := c.monitored.GetMetricsIndexPattern()
 	return test.Step{
 		Name: fmt.Sprintf("Check that documents are indexed in index %s", indexPattern),
-		Test: test.Eventually(func() error {
-			if c.monitored.GetMetricsCluster() == nil {
-				return nil
-			}
-			esMetricsRef := *c.monitored.GetMetricsCluster()
-			// Get Elasticsearch
-			esMetrics := esv1.Elasticsearch{}
-			if err := c.k8sClient.Client.Get(context.Background(), esMetricsRef, &esMetrics); err != nil {
-				return err
-			}
-			// Create a new Elasticsearch client
-			client, err := elasticsearch.NewElasticsearchClient(esMetrics, c.k8sClient)
-			if err != nil {
-				return err
-			}
-			// Check that there is at least one document
-			err = containsDocuments(client, indexPattern)
-			if err != nil {
-				return err
-			}
-			return nil
-		})}
+		Test: func(t *testing.T) {
+			t.Helper()
+			test.Eventually(func() error {
+				if c.monitored.GetMetricsCluster() == nil {
+					return nil
+				}
+				return clusterContainsDocuments(t.Context(), c.k8sClient, *c.monitored.GetMetricsCluster(), indexPattern)
+			})(t)
+		},
+	}
+}
+
+// IndexContainsDocumentsStep returns a step checking that a single index matches the pattern in the given
+// Elasticsearch cluster, and that it contains documents.
+func IndexContainsDocumentsStep(esRef types.NamespacedName, indexPattern string, k8sClient *test.K8sClient) test.Step {
+	return test.Step{
+		Name: fmt.Sprintf("Check that documents are indexed in index %s of %s", indexPattern, esRef.Name),
+		Test: func(t *testing.T) {
+			t.Helper()
+			test.Eventually(func() error {
+				return clusterContainsDocuments(t.Context(), k8sClient, esRef, indexPattern)
+			})(t)
+		},
+	}
 }
 
 func (c stackMonitoringChecks) CheckFilebeatIndex() test.Step {
 	return test.Step{
 		Name: "Check that documents are indexed in one filebeat-* index",
-		Test: test.Eventually(func() error {
-			if c.monitored.GetLogsCluster() == nil {
-				return nil
-			}
-			esLogsRef := *c.monitored.GetLogsCluster()
-			// Get Elasticsearch
-			esLogs := esv1.Elasticsearch{}
-			if err := c.k8sClient.Client.Get(context.Background(), esLogsRef, &esLogs); err != nil {
-				return err
-			}
-			// Create a new Elasticsearch client
-			client, err := elasticsearch.NewElasticsearchClient(esLogs, c.k8sClient)
-			if err != nil {
-				return err
-			}
-			err = containsDocuments(client, "filebeat-*")
-			if err != nil {
-				return err
-			}
-			return nil
-		})}
+		Test: func(t *testing.T) {
+			t.Helper()
+			test.Eventually(func() error {
+				if c.monitored.GetLogsCluster() == nil {
+					return nil
+				}
+				return clusterContainsDocuments(t.Context(), c.k8sClient, *c.monitored.GetLogsCluster(), "filebeat-*")
+			})(t)
+		},
+	}
 }
 
 // QuerylogSteps returns steps that enable query logging on the monitored ES cluster, generate
@@ -317,12 +310,81 @@ func hasDocumentsInDataStream(client esClient.Client, dataStream string) error {
 	return nil
 }
 
-func containsDocuments(esClient esClient.Client, indexPattern string) error {
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("/_cat/indices/%s?format=json", indexPattern), nil) //nolint:noctx
+// LatestDocumentHasTagStep returns a step checking that the latest document of the indices matching the pattern in the
+// given Elasticsearch cluster has the tag. The tag is read from the document source, as it may not be mapped, such as in
+// the Stack Monitoring indices.
+func LatestDocumentHasTagStep(esRef types.NamespacedName, indexPattern string, tag string, k8sClient *test.K8sClient) test.Step {
+	return test.Step{
+		Name: fmt.Sprintf("Check that the latest document in index %s of %s has the tag %s", indexPattern, esRef.Name, tag),
+		Test: func(t *testing.T) {
+			t.Helper()
+			test.Eventually(func() error {
+				client, err := newClusterClient(t.Context(), k8sClient, esRef)
+				if err != nil {
+					return err
+				}
+				return latestDocumentHasTag(t.Context(), client, indexPattern, tag)
+			})(t)
+		},
+	}
+}
+
+func latestDocumentHasTag(ctx context.Context, esClient esClient.Client, indexPattern string, tag string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("/%s/_search?size=1&sort=@timestamp:desc&_source=tags", indexPattern), nil)
 	if err != nil {
 		return err
 	}
-	resp, err := esClient.Request(context.Background(), req)
+	resp, err := esClient.Request(ctx, req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var result struct {
+		Hits struct {
+			Hits []struct {
+				Source struct {
+					Tags []string `json:"tags"`
+				} `json:"_source"`
+			} `json:"hits"`
+		} `json:"hits"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return err
+	}
+	if len(result.Hits.Hits) == 0 {
+		return fmt.Errorf("no document in index [%s]", indexPattern)
+	}
+	if tags := result.Hits.Hits[0].Source.Tags; !slices.Contains(tags, tag) {
+		return fmt.Errorf("latest document in index [%s] has tags %v, expected [%s]", indexPattern, tags, tag)
+	}
+	return nil
+}
+
+// clusterContainsDocuments checks that a single index matches the pattern in the given Elasticsearch cluster, and that
+// it contains documents.
+func clusterContainsDocuments(ctx context.Context, k8sClient *test.K8sClient, esRef types.NamespacedName, indexPattern string) error {
+	client, err := newClusterClient(ctx, k8sClient, esRef)
+	if err != nil {
+		return err
+	}
+	return containsDocuments(ctx, client, indexPattern)
+}
+
+// newClusterClient returns a client for the given Elasticsearch cluster.
+func newClusterClient(ctx context.Context, k8sClient *test.K8sClient, esRef types.NamespacedName) (esClient.Client, error) {
+	var es esv1.Elasticsearch
+	if err := k8sClient.Client.Get(ctx, esRef, &es); err != nil {
+		return nil, err
+	}
+	return elasticsearch.NewElasticsearchClient(es, k8sClient)
+}
+
+func containsDocuments(ctx context.Context, esClient esClient.Client, indexPattern string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("/_cat/indices/%s?format=json", indexPattern), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := esClient.Request(ctx, req)
 	if err != nil {
 		return err
 	}

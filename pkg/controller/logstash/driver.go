@@ -26,6 +26,8 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/operator"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
+	commonstackmon "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon"
+	stackmonvalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/statefulset"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/tracing"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
@@ -99,6 +101,10 @@ func internalReconcile(params Params) (*reconciler.Results, logstashv1alpha1.Log
 	defer tracing.Span(&params.Context)()
 	results := reconciler.NewResult(params.Context)
 
+	// Reported on return, unless the results already hold an error, such as the one of the sidecar build.
+	monitoringConfigErr := commonstackmon.ReconcileUserConfigs(params.Context, params, &params.Logstash, stackmonvalidations.LogstashModules)
+	defer func() { commonstackmon.ReportUserConfigError(results, monitoringConfigErr) }()
+
 	// ensure that the label used by expectations is set as it is not in place if the logstash
 	// resource was created with ECK < 2.12
 	if err := ensureSTSNameLabelIsSetOnPods(params); err != nil {
@@ -165,7 +171,10 @@ func internalReconcile(params Params) (*reconciler.Results, logstashv1alpha1.Log
 	if err != nil {
 		return results.WithError(err), params.Status
 	}
-	return reconcileStatefulSet(params, podTemplate)
+	stsResults, status := reconcileStatefulSet(params, podTemplate)
+	// stsResults is returned instead of results, so the deferred report does not reach it
+	commonstackmon.ReportUserConfigError(stsResults, monitoringConfigErr)
+	return stsResults, status
 }
 
 // certificateTLSOptions returns the TLS options used to reconcile the certificate shared by all the Services.

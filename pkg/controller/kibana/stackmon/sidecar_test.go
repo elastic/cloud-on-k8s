@@ -11,6 +11,7 @@ import (
 
 	"github.com/gkampitakis/go-snaps/snaps"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
@@ -18,7 +19,9 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/defaults"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/monitoring"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/test"
 )
 
 var (
@@ -230,4 +233,11 @@ func TestMetricbeatConfig(t *testing.T) {
 			snaps.MatchSnapshot(t, string(got.ConfigSecret.Data["metricbeat.yml"]))
 		})
 	}
+}
+
+func TestManagedModules(t *testing.T) {
+	require.Equal(t, validations.KibanaModules, validations.ManagedModules{
+		Metricbeat: test.BeatModules(metricbeatConfigTemplate),
+		Filebeat:   test.BeatModules(filebeatConfig),
+	})
 }

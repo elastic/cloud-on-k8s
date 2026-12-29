@@ -20,6 +20,7 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/defaults"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/metadata"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/name"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/monitoring"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume"
@@ -36,10 +37,14 @@ func NewMetricBeatSidecar(
 	baseConfig string,
 	meta metadata.Metadata,
 ) (BeatSidecar, error) {
+	userConfig, err := MetricbeatUserConfig(ctx, client, resource.GetNamespace(), resource.GetMonitoring())
+	if err != nil {
+		return BeatSidecar{}, err
+	}
 	image := container.ImageRepository(container.MetricbeatImage, imageVersion)
 	// EmptyDir volume so that MetricBeat does not write in the container image, which allows ReadOnlyRootFilesystem: true
 	emptyDir := volume.NewEmptyDirVolume("metricbeat-data", "/usr/share/metricbeat/data")
-	return NewBeatSidecar(ctx, client, "metricbeat", image, imageVersion.String(), resource, monitoring.GetMetricsAssociation(resource), baseConfig, meta, caVolume, clientCertVolume, emptyDir)
+	return NewBeatSidecar(ctx, client, "metricbeat", image, imageVersion.String(), resource, monitoring.GetMetricsAssociation(resource), baseConfig, userConfig, meta, caVolume, clientCertVolume, emptyDir)
 }
 
 func NewFileBeatSidecar(
@@ -55,10 +60,14 @@ func NewFileBeatSidecar(
 	if err != nil {
 		return BeatSidecar{}, err // error unlikely and should have been caught during validation
 	}
+	userConfig, err := FilebeatUserConfig(ctx, client, resource.GetNamespace(), resource.GetMonitoring())
+	if err != nil {
+		return BeatSidecar{}, err
+	}
 	image := container.ImageRepository(container.FilebeatImage, v)
 	// EmptyDir volume so that FileBeat does not write in the container image, which allows ReadOnlyRootFilesystem: true
 	emptyDir := volume.NewEmptyDirVolume("filebeat-data", "/usr/share/filebeat/data")
-	return NewBeatSidecar(ctx, client, "filebeat", image, imageVersion, resource, monitoring.GetLogsAssociation(resource), baseConfig, meta, additionalVolume, emptyDir)
+	return NewBeatSidecar(ctx, client, "filebeat", image, imageVersion, resource, monitoring.GetLogsAssociation(resource), baseConfig, userConfig, meta, additionalVolume, emptyDir)
 }
 
 // BeatSidecar helps with building a beat sidecar container to monitor an Elastic Stack application. It focuses on
@@ -71,10 +80,10 @@ type BeatSidecar struct {
 }
 
 func NewBeatSidecar(ctx context.Context, client k8s.Client, beatName string, image string, imageVersion string, resource monitoring.HasMonitoring,
-	associations []commonv1.Association, baseConfig string, meta metadata.Metadata, additionalVolumes ...volume.VolumeLike,
+	associations []commonv1.Association, baseConfig string, userConfig *settings.CanonicalConfig, meta metadata.Metadata, additionalVolumes ...volume.VolumeLike,
 ) (BeatSidecar, error) {
 	// build the beat config
-	config, err := newBeatConfig(ctx, client, beatName, imageVersion, resource, associations, baseConfig, meta)
+	config, err := newBeatConfig(ctx, client, beatName, imageVersion, resource, associations, baseConfig, userConfig, meta)
 	if err != nil {
 		return BeatSidecar{}, err
 	}

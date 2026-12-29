@@ -1322,3 +1322,381 @@ setup.template.settings:
 # Elasticsearch output configuration is generated
 
 ---
+
+
+[TestBeatsUserConfig/no_user_config - 1]
+metricbeat.yml:
+metricbeat:
+    modules:
+        - hosts:
+            - https://localhost:9200
+          metricsets:
+            - ccr
+            - cluster_stats
+            - enrich
+            - index
+            - index_recovery
+            - index_summary
+            - ingest_pipeline
+            - ml_job
+            - node
+            - node_stats
+            - pending_tasks
+            - shard
+          module: elasticsearch
+          password: "1234567890"
+          period: 10s
+          ssl:
+            certificate_authorities:
+                - /mnt/elastic-internal/es-monitoring/aerospace/sample/certs/ca.crt
+            enabled: true
+            verification_mode: certificate
+          username: elastic-internal-monitoring
+          xpack:
+            enabled: true
+output:
+    elasticsearch:
+        hosts:
+            - https://monitoring-es-http.observability.svc:9200
+        password: "1234567890"
+        ssl:
+            certificate_authorities:
+                - /mnt/elastic-internal/es-monitoring-association/observability/monitoring/certs/ca.crt
+            restart_on_cert_change:
+                enabled: true
+                period: 1m
+            verification_mode: certificate
+        username: aerospace-sample-observability-monitoring-beat-es-mon-user
+processors:
+    - add_cloud_metadata: null
+    - add_host_metadata: null
+setup:
+    template:
+        settings:
+            index:
+                mapping:
+                    total_fields:
+                        limit: 12500
+
+filebeat.yml:
+filebeat:
+    modules:
+        - audit:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_audit.json
+          deprecation:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_deprecation.json
+          gc:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/gc.log.[0-9]*
+                    - /usr/share/elasticsearch/logs/gc.log
+                    - /usr/share/elasticsearch/logs/gc.output.[0-9]*
+                    - /usr/share/elasticsearch/logs/gc.output
+          module: elasticsearch
+          querylog:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_querylog.json
+          server:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_server.json
+          slowlog:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_index_search_slowlog.json
+                    - /usr/share/elasticsearch/logs/*_index_indexing_slowlog.json
+output:
+    elasticsearch:
+        hosts:
+            - https://monitoring-es-http.observability.svc:9200
+        password: "1234567890"
+        ssl:
+            certificate_authorities:
+                - /mnt/elastic-internal/es-monitoring-association/observability/monitoring/certs/ca.crt
+            restart_on_cert_change:
+                enabled: true
+                period: 1m
+            verification_mode: certificate
+        username: aerospace-sample-observability-monitoring-beat-es-mon-user
+processors:
+    - add_cloud_metadata: null
+    - add_host_metadata: null
+
+---
+
+[TestBeatsUserConfig/settings,_output_index_and_extra_input - 1]
+metricbeat.yml:
+logging:
+    metrics:
+        enabled: false
+metricbeat:
+    modules:
+        - hosts:
+            - https://localhost:9200
+          metricsets:
+            - ccr
+            - cluster_stats
+            - enrich
+            - index
+            - index_recovery
+            - index_summary
+            - ingest_pipeline
+            - ml_job
+            - node
+            - node_stats
+            - pending_tasks
+            - shard
+          module: elasticsearch
+          password: "1234567890"
+          period: 10s
+          ssl:
+            certificate_authorities:
+                - /mnt/elastic-internal/es-monitoring/aerospace/sample/certs/ca.crt
+            enabled: true
+            verification_mode: certificate
+          username: elastic-internal-monitoring
+          xpack:
+            enabled: true
+output:
+    elasticsearch:
+        hosts:
+            - https://monitoring-es-http.observability.svc:9200
+        password: "1234567890"
+        ssl:
+            certificate_authorities:
+                - /mnt/elastic-internal/es-monitoring-association/observability/monitoring/certs/ca.crt
+            restart_on_cert_change:
+                enabled: true
+                period: 1m
+            verification_mode: certificate
+        username: aerospace-sample-observability-monitoring-beat-es-mon-user
+processors:
+    - add_cloud_metadata: null
+    - add_host_metadata: null
+setup:
+    template:
+        settings:
+            index:
+                mapping:
+                    total_fields:
+                        limit: 12500
+
+filebeat.yml:
+filebeat:
+    inputs:
+        - id: custom
+          paths:
+            - /usr/share/elasticsearch/logs/custom.json
+          type: filestream
+    modules:
+        - audit:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_audit.json
+          deprecation:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_deprecation.json
+          gc:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/gc.log.[0-9]*
+                    - /usr/share/elasticsearch/logs/gc.log
+                    - /usr/share/elasticsearch/logs/gc.output.[0-9]*
+                    - /usr/share/elasticsearch/logs/gc.output
+          module: elasticsearch
+          querylog:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_querylog.json
+          server:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_server.json
+          slowlog:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_index_search_slowlog.json
+                    - /usr/share/elasticsearch/logs/*_index_indexing_slowlog.json
+output:
+    elasticsearch:
+        hosts:
+            - https://monitoring-es-http.observability.svc:9200
+        index: audit-%{[agent.version]}
+        password: "1234567890"
+        ssl:
+            certificate_authorities:
+                - /mnt/elastic-internal/es-monitoring-association/observability/monitoring/certs/ca.crt
+            restart_on_cert_change:
+                enabled: true
+                period: 1m
+            verification_mode: certificate
+        username: aerospace-sample-observability-monitoring-beat-es-mon-user
+processors:
+    - add_cloud_metadata: null
+    - add_host_metadata: null
+
+---
+
+
+
+[TestBeatsUserConfig/user_module_is_merged_into_the_built-in_module - 1]
+metricbeat.yml:
+metricbeat:
+    modules:
+        - hosts:
+            - https://localhost:9200
+          metricsets:
+            - node_stats
+          module: elasticsearch
+          password: "1234567890"
+          period: 30s
+          ssl:
+            certificate_authorities:
+                - /mnt/elastic-internal/es-monitoring/aerospace/sample/certs/ca.crt
+            enabled: true
+            verification_mode: certificate
+          username: elastic-internal-monitoring
+          xpack:
+            enabled: true
+output:
+    elasticsearch:
+        hosts:
+            - https://monitoring-es-http.observability.svc:9200
+        password: "1234567890"
+        ssl:
+            certificate_authorities:
+                - /mnt/elastic-internal/es-monitoring-association/observability/monitoring/certs/ca.crt
+            restart_on_cert_change:
+                enabled: true
+                period: 1m
+            verification_mode: certificate
+        username: aerospace-sample-observability-monitoring-beat-es-mon-user
+processors:
+    - add_cloud_metadata: null
+    - add_host_metadata: null
+setup:
+    template:
+        settings:
+            index:
+                mapping:
+                    total_fields:
+                        limit: 12500
+
+filebeat.yml:
+filebeat:
+    modules:
+        - audit:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            input:
+                index: audit-%{[agent.version]}
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_audit.json
+          deprecation:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_deprecation.json
+          gc:
+            close_timeout: 2h
+            enabled: false
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/gc.log.[0-9]*
+                    - /usr/share/elasticsearch/logs/gc.log
+                    - /usr/share/elasticsearch/logs/gc.output.[0-9]*
+                    - /usr/share/elasticsearch/logs/gc.output
+          module: elasticsearch
+          querylog:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_querylog.json
+          server:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_server.json
+          slowlog:
+            close_timeout: 2h
+            enabled: true
+            fields_under_root: true
+            var:
+                paths:
+                    - /usr/share/elasticsearch/logs/*_index_search_slowlog.json
+                    - /usr/share/elasticsearch/logs/*_index_indexing_slowlog.json
+output:
+    elasticsearch:
+        hosts:
+            - https://monitoring-es-http.observability.svc:9200
+        password: "1234567890"
+        ssl:
+            certificate_authorities:
+                - /mnt/elastic-internal/es-monitoring-association/observability/monitoring/certs/ca.crt
+            restart_on_cert_change:
+                enabled: true
+                period: 1m
+            verification_mode: certificate
+        username: aerospace-sample-observability-monitoring-beat-es-mon-user
+processors:
+    - add_cloud_metadata: null
+    - add_host_metadata: null
+setup:
+    ilm:
+        enabled: false
+    template:
+        name: audit
+        pattern: audit-*
+
+---

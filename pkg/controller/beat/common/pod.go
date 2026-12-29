@@ -163,6 +163,8 @@ func buildPodTemplate(
 		if _, err := reconciler.ReconcileSecret(params.Context, params.Client, sideCar.ConfigSecret, &params.Beat); err != nil {
 			return podTemplate, err
 		}
+		// the sidecar configuration is in a Secret: hash it so that changing it changes the pod template and restarts the Pods
+		_, _ = configHash.Write(sideCar.ConfigHash.Sum(nil))
 		// Add shared volume for logs consumption.
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{
 			Name:      "filebeat-logs",
@@ -189,6 +191,8 @@ func buildPodTemplate(
 		if _, err := reconciler.ReconcileSecret(params.Context, params.Client, sideCar.ConfigSecret, &params.Beat); err != nil {
 			return podTemplate, err
 		}
+		// the sidecar configuration is in a Secret: hash it so that changing it changes the pod template and restarts the Pods
+		_, _ = configHash.Write(sideCar.ConfigHash.Sum(nil))
 		// Add shared volume for Unix socket between containers.
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{
 			Name:      "shared-data",

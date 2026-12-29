@@ -20,6 +20,8 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/hash"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/keystore"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
+	commonstackmon "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon"
+	stackmonvalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/statefulset"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/tracing"
 	esclient "github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/client"
@@ -63,6 +65,10 @@ func (d *Driver) Reconcile(ctx context.Context) *reconciler.Results {
 	if err != nil {
 		return results.WithError(err)
 	}
+
+	// Reported on return, unless the results already hold an error, such as the one of the sidecar build.
+	monitoringConfigErr := commonstackmon.ReconcileUserConfigs(ctx, d, &d.ES, stackmonvalidations.ElasticsearchModules)
+	defer func() { commonstackmon.ReportUserConfigError(results, monitoringConfigErr) }()
 
 	if resolvedConfig.ClientAuthenticationOverrideWarning != "" {
 		d.ReconcileState.AddEvent(corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionValidation, resolvedConfig.ClientAuthenticationOverrideWarning)

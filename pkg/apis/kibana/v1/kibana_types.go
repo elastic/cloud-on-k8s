@@ -590,6 +590,10 @@ func (kbepr *KibanaEPRAssociation) AssociationID() string {
 
 // -- HasMonitoring methods
 
+func (k *Kibana) GetMonitoring() commonv1.Monitoring {
+	return k.Spec.Monitoring
+}
+
 func (k *Kibana) GetMonitoringMetricsRefs() []commonv1.ObjectSelector {
 	return k.Spec.Monitoring.Metrics.ElasticsearchRefs
 }

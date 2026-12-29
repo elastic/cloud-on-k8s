@@ -22,10 +22,12 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/defaults"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/monitoring"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/stackmon/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/logstash/configs"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/test"
 )
 
 func TestWithMonitoring(t *testing.T) {
@@ -252,4 +254,11 @@ func TestMetricbeatConfig(t *testing.T) {
 			snaps.MatchSnapshot(t, cfg)
 		})
 	}
+}
+
+func TestManagedModules(t *testing.T) {
+	require.Equal(t, validations.LogstashModules, validations.ManagedModules{
+		Metricbeat: test.BeatModules(metricbeatConfigTemplate),
+		Filebeat:   test.BeatModules(filebeatConfig),
+	})
 }

@@ -98,6 +98,8 @@ const (
 	EventActionAssociationReconciliation = "AssociationReconciliation"
 	// EventActionAutoOpsReconciliation describes the AutoOps reconciliation step the controller was taking when the event was triggered.
 	EventActionAutoOpsReconciliation = "AutoOpsReconciliation"
+	// EventActionStackMonitoringReconciliation describes the Stack Monitoring reconciliation step the controller was taking when the event was triggered.
+	EventActionStackMonitoringReconciliation = "StackMonitoringReconciliation"
 	// EventActionRemoteClusterConfiguration describes the remote cluster configuration step the controller was taking when the event was triggered.
 	EventActionRemoteClusterConfiguration = "RemoteClusterConfiguration"
 	// EventActionRemoteClusterAssociation describes the remote cluster association step the controller was taking when the event was triggered.
