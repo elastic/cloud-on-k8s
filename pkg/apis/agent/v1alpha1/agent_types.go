@@ -244,6 +244,10 @@ const (
 // Elastic Agent advanced configuration is documented here: https://www.elastic.co/docs/reference/fleet/advanced-kubernetes-managed-by-fleet
 var FleetAdvancedConfigMinVersion = semver.MustParse("8.13.0")
 
+// CertHotReloadMinVersion is the minimum Elastic Agent version, in all modes, that reloads TLS certificates, keys and
+// CAs from disk without a restart, including the Fleet Server client CAs (https://github.com/elastic/beats/issues/54742).
+var CertHotReloadMinVersion = version.MinFor(9, 5, 8)
+
 // FleetServerESClientAuthMinVersion is the minimum Elastic Agent version that supports presenting
 // a client certificate to Elasticsearch when running as Fleet Server. The FLEET_SERVER_ES_CERT and
 // FLEET_SERVER_ES_CERT_KEY environment variables were introduced in elastic-agent 8.13.0:

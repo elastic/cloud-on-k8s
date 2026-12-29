@@ -8,15 +8,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
-	"github.com/pkg/errors"
 	"go.elastic.co/apm/module/apmhttp/v2"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -38,7 +40,25 @@ import (
 
 const FleetTokenAnnotation = "fleet.eck.k8s.elastic.co/token" //nolint:gosec
 
-var errNoMatchingTokenFound = errors.New("no matching active enrollment token found")
+var (
+	errNoMatchingTokenFound      = errors.New("no matching active enrollment token found")
+	errPolicyRevisionNotDeployed = errors.New("the current revision of the agent policy is not deployed yet")
+)
+
+// policyRevisionNotDeployedError reports the revision of the agent policy that Fleet has not deployed yet. It matches
+// errPolicyRevisionNotDeployed.
+type policyRevisionNotDeployedError struct {
+	policyID string
+	revision int
+}
+
+func (e policyRevisionNotDeployedError) Error() string {
+	return fmt.Sprintf("%s: policy %s, revision %d", errPolicyRevisionNotDeployed, e.policyID, e.revision)
+}
+
+func (e policyRevisionNotDeployedError) Unwrap() error {
+	return errPolicyRevisionNotDeployed
+}
 
 // EnrollmentAPIKeyResult wrapper for a single result in the Fleet API.
 type EnrollmentAPIKeyResult struct {
@@ -73,6 +93,23 @@ type Policy struct {
 	IsDefault            bool   `json:"is_default"`
 	IsDefaultFleetServer bool   `json:"is_default_fleet_server"`
 	Status               string `json:"status"`
+}
+
+// agentPolicyResult wraps a single agent policy in the Fleet API.
+type agentPolicyResult struct {
+	Item struct {
+		Revision int `json:"revision"`
+	} `json:"item"`
+}
+
+// fullAgentPolicyResult wraps the compiled agent policy in the Fleet API. Only the outputs (keyed as in the policy:
+// "default" for the default Elasticsearch output and the output ID for any other output) and top-level OTel exporters
+// are decoded.
+type fullAgentPolicyResult struct {
+	Item struct {
+		Outputs   map[string]json.RawMessage `json:"outputs"`
+		Exporters map[string]json.RawMessage `json:"exporters"`
+	} `json:"item"`
 }
 
 type fleetAPI struct {
@@ -253,13 +290,135 @@ func (f fleetAPI) defaultAgentPolicyID(ctx context.Context) (string, error) {
 	return policy.ID, nil
 }
 
+// elasticsearchOutputs looks up the Elasticsearch outputs of the compiled agent policy at its current revision: the ones
+// that target esURL without a CA trust of their own, and whether any disables certificate reloading. cached is returned
+// when it holds the current revision, or a previous one while the current one is not deployed.
+func (f fleetAPI) elasticsearchOutputs(ctx context.Context, policyID, esURL string, cached fleetOutputs) (fleetOutputs, error) {
+	var policy agentPolicyResult
+	if err := f.request(ctx, http.MethodGet, fmt.Sprintf("agent_policies/%s", url.PathEscape(policyID)), nil, &policy); err != nil {
+		return fleetOutputs{}, err
+	}
+	result := fleetOutputs{FleetAPI: f.endpoint + f.spacePrefix, PolicyID: policyID, Revision: policy.Item.Revision, ESURL: esURL}
+	if cached.sameSource(result) && cached.Revision == result.Revision {
+		return cached, nil
+	}
+	var fullPolicy fullAgentPolicyResult
+	if err := f.request(ctx, http.MethodGet, fmt.Sprintf("agent_policies/%s/full?revision=%d", url.PathEscape(policyID), policy.Item.Revision), nil, &fullPolicy); err != nil {
+		if commonhttp.IsNotFound(err) {
+			// Fleet stores a new revision after it shows on the agent policy, if at all. Until then the agents run the
+			// revision the cached outputs were looked up at, if any.
+			if cached.sameSource(result) {
+				f.log.V(1).Info("Agent policy revision not deployed yet, reusing the outputs of a previous revision",
+					"policy_id", policyID, "revision", result.Revision, "cached_revision", cached.Revision)
+				return cached, nil
+			}
+			return fleetOutputs{}, policyRevisionNotDeployedError{policyID: policyID, revision: result.Revision}
+		}
+		return fleetOutputs{}, err
+	}
+
+	if len(fullPolicy.Item.Exporters) > 0 {
+		// top-level OTel exporters are not hot-reloaded (see certHotReloadEnabled): roll the Pods on rotation
+		f.log.V(1).Info("Compiled agent policy declares top-level OTel exporters, certificate reloading is considered disabled", "policy_id", policyID, "revision", result.Revision)
+		result.ReloadDisabled = true
+		return result, nil
+	}
+
+	for _, key := range slices.Sorted(maps.Keys(fullPolicy.Item.Outputs)) {
+		output, err := parsePolicyOutput(fullPolicy.Item.Outputs[key])
+		if err != nil {
+			// the output is owned by Fleet: do not block the reconciliation, roll the Pods on rotation instead
+			result.parseErr = errors.Join(result.parseErr, fmt.Errorf("cannot parse output %q of the compiled agent policy: %w", key, err))
+			result.ReloadDisabled = true
+			continue
+		}
+		if !isElasticsearchOutputType(output.Type) {
+			continue
+		}
+		if output.Settings.reloadDisabled() {
+			result.ReloadDisabled = true
+		}
+		if output.Settings.caTrustSet() || !output.targetsURL(esURL) {
+			continue
+		}
+		result.CAKeys = append(result.CAKeys, key)
+	}
+	if result.ReloadDisabled {
+		// the mounted CA is not reloaded, so the Pods must keep trusting it through the trust store
+		result.CAKeys = nil
+	}
+	return result, nil
+}
+
+// targetsURL returns true when all the hosts are esURL (see net.SameEndpoint). For an Elasticsearch managed by ECK, the
+// matching hosts are names its HTTP certificate is valid for, so the mounted CA verifies them.
+func targetsURL(hosts []string, esURL string) bool {
+	if len(hosts) == 0 || esURL == "" {
+		return false
+	}
+	return !slices.ContainsFunc(hosts, func(host string) bool {
+		return !net.SameEndpoint(host, esURL)
+	})
+}
+
 func (f fleetAPI) setupFleet(ctx context.Context) error {
 	return f.request(ctx, http.MethodPost, "setup", nil, nil)
 }
 
-func maybeReconcileFleetEnrollment(params Params, result *reconciler.Results) EnrollmentAPIKey {
+// fleetOutputs describes the outputs of the agent policy that the Agent is enrolled in. They are stored on the config
+// Secret and reused while the Fleet API, the policy, its revision and the Elasticsearch URL do not change.
+type fleetOutputs struct {
+	// FleetAPI is the base URL of the Fleet API, including the Kibana space, the outputs were looked up from.
+	FleetAPI string `json:"fleetAPI"`
+	// PolicyID is the ID of the agent policy the outputs were looked up for, empty if they were not looked up.
+	PolicyID string `json:"policyID"`
+	// Revision is the revision of the agent policy the outputs were looked up at.
+	Revision int `json:"revision"`
+	// ESURL is the URL of the Elasticsearch cluster the outputs were matched against.
+	ESURL string `json:"esURL"`
+	// CAKeys are the keys of the Elasticsearch outputs eligible for the mounted CA.
+	CAKeys []string `json:"caKeys,omitempty"`
+	// ReloadDisabled is true when an Elasticsearch output of the compiled policy disables certificate reloading.
+	ReloadDisabled bool `json:"reloadDisabled,omitempty"`
+	// parseErr reports the outputs of the compiled policy that cannot be parsed, which disable certificate reloading. It
+	// is not stored on the config Secret, so it is only set when the compiled policy is read.
+	parseErr error
+}
+
+// sameSource returns true when the outputs were looked up from the same Fleet API, for the same agent policy and
+// Elasticsearch URL, whatever the revision of the policy.
+func (o fleetOutputs) sameSource(other fleetOutputs) bool {
+	return o.FleetAPI == other.FleetAPI && o.PolicyID == other.PolicyID && o.ESURL == other.ESURL
+}
+
+// fleetOutputsRefreshPeriod is the period at which the Agent is reconciled when its Fleet outputs are looked up, as ECK
+// does not watch them.
+const fleetOutputsRefreshPeriod = 5 * time.Minute
+
+// cachedFleetOutputs returns the outputs stored on the config Secret by a previous reconciliation, if any. An unreadable
+// value is ignored.
+func cachedFleetOutputs(params Params) fleetOutputs {
+	var secret corev1.Secret
+	if err := params.Client.Get(params.Context, types.NamespacedName{Namespace: params.Agent.Namespace, Name: ConfigSecretName(params.Agent.Name)}, &secret); err != nil {
+		return fleetOutputs{}
+	}
+	value, exists := secret.Annotations[FleetOutputsAnnotationName]
+	if !exists {
+		return fleetOutputs{}
+	}
+	var outputs fleetOutputs
+	if err := json.Unmarshal([]byte(value), &outputs); err != nil {
+		params.Logger().V(1).Info("Cannot parse the cached Fleet outputs, ignoring them", "error", err.Error())
+		return fleetOutputs{}
+	}
+	return outputs
+}
+
+// maybeReconcileFleetEnrollment reconciles the enrollment token and, when lookupOutputs is true, looks up the
+// Elasticsearch outputs of the agent policy (see elasticsearchOutputs).
+func maybeReconcileFleetEnrollment(params Params, lookupOutputs bool, esURL string, result *reconciler.Results) (EnrollmentAPIKey, fleetOutputs) {
 	if !params.Agent.Spec.KibanaRef.IsSet() {
-		return EnrollmentAPIKey{}
+		return EnrollmentAPIKey{}, fleetOutputs{}
 	}
 
 	log := params.Logger()
@@ -267,7 +426,7 @@ func maybeReconcileFleetEnrollment(params Params, result *reconciler.Results) En
 	reachable, err := isKibanaReachable(params.Context, params.Client, params.Agent.Spec.KibanaRef.WithDefaultNamespace(params.Agent.Namespace).NamespacedName())
 	if err != nil {
 		result.WithError(err)
-		return EnrollmentAPIKey{}
+		return EnrollmentAPIKey{}, fleetOutputs{}
 	}
 	if !reachable {
 		// we requeue if Kibana is unavailable: surface this condition to the user
@@ -275,25 +434,25 @@ func maybeReconcileFleetEnrollment(params Params, result *reconciler.Results) En
 		log.Info(message)
 		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonDelayed, events.EventActionAccessCheck, message)
 		result.WithRequeue()
-		return EnrollmentAPIKey{}
+		return EnrollmentAPIKey{}, fleetOutputs{}
 	}
 
 	kbConnectionSettings, err := extractClientConnectionSettings(params.Context, params.Agent, params.Client, commonv1.KibanaAssociationType)
 	if err != nil {
 		result.WithError(err)
-		return EnrollmentAPIKey{}
+		return EnrollmentAPIKey{}, fleetOutputs{}
 	}
 
-	token, err := reconcileEnrollmentToken(
-		params,
-		newFleetAPI(
-			params.OperatorParams.Dialer,
-			params.Agent,
-			kbConnectionSettings,
-			log,
-			params.EventRecorder,
-		),
+	api := newFleetAPI(
+		params.OperatorParams.Dialer,
+		params.Agent,
+		kbConnectionSettings,
+		log,
+		params.EventRecorder,
 	)
+	// close the connections once all the Fleet API requests are done, the client is not reused across reconciliations
+	defer api.client.CloseIdleConnections()
+	token, err := reconcileEnrollmentToken(params, api)
 	switch {
 	case commonhttp.IsUnauthorized(err):
 		const message = "ECK cannot setup Fleet enrollment. Waiting for Kibana credentials. This should be a transient issue."
@@ -301,15 +460,55 @@ func maybeReconcileFleetEnrollment(params Params, result *reconciler.Results) En
 		log.Info(message)
 		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonDelayed, events.EventActionAssociationPreconditionCheck, message)
 		result.WithRequeue()
+		return token, fleetOutputs{}
 	case commonhttp.IsNotFound(err):
 		message := fmt.Sprintf("ECK cannot setup Fleet enrollment. This is likely a mis-configuration. %s", err.Error())
 		log.Info(message)
 		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionEnrollment, message)
 		result.WithRequeue()
+		return token, fleetOutputs{}
 	case err != nil:
 		result.WithError(err)
+		return token, fleetOutputs{}
 	}
-	return token
+	if !lookupOutputs {
+		return token, fleetOutputs{}
+	}
+
+	outputs, err := api.elasticsearchOutputs(params.Context, token.PolicyID, esURL, cachedFleetOutputs(params))
+	notDeployed, isNotDeployed := errors.AsType[policyRevisionNotDeployedError](err)
+	switch {
+	case isNotDeployed:
+		// no outputs were looked up at a previous revision either: wait for Fleet to deploy the policy before reconciling the Pods
+		message := fmt.Sprintf("ECK is waiting for Fleet to deploy revision %d of agent policy %s", notDeployed.revision, notDeployed.policyID)
+		log.Info(message)
+		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonDelayed, events.EventActionPolicyRetrieval, message)
+		result.WithRequeue()
+		return token, fleetOutputs{}
+	case commonhttp.IsForbidden(err):
+		// the Kibana user can enroll but not read the compiled policy: keep the trust script and roll the Pods on
+		// rotation, until a refresh of the outputs succeeds
+		message := fmt.Sprintf("ECK cannot read agent policy %s from Fleet, certificate reloading is considered disabled: "+
+			"the Kibana user needs read access to Fleet agent policies and integrations. %s", token.PolicyID, err.Error())
+		log.Info(message)
+		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionPolicyRetrieval, message)
+		return token, fleetOutputs{ReloadDisabled: true}
+	case commonhttp.IsNotFound(err):
+		message := fmt.Sprintf("ECK cannot read agent policy %s from Fleet. This is likely a mis-configuration. %s", token.PolicyID, err.Error())
+		log.Info(message)
+		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonUnexpected, events.EventActionPolicyRetrieval, message)
+		result.WithRequeue()
+		return token, fleetOutputs{}
+	case err != nil:
+		result.WithError(err)
+		return token, fleetOutputs{}
+	}
+	if outputs.parseErr != nil {
+		message := fmt.Sprintf("Certificate reloading is considered disabled: %v", outputs.parseErr)
+		log.V(1).Info(message)
+		k8s.EmitEvent(params.EventRecorder, &params.Agent, corev1.EventTypeWarning, events.EventReasonValidation, events.EventActionPolicyRetrieval, message)
+	}
+	return token, outputs
 }
 
 func isKibanaReachable(ctx context.Context, client k8s.Client, kibanaNSN types.NamespacedName) (bool, error) {
@@ -325,7 +524,6 @@ func isKibanaReachable(ctx context.Context, client k8s.Client, kibanaNSN types.N
 }
 
 func reconcileEnrollmentToken(params Params, api fleetAPI) (EnrollmentAPIKey, error) {
-	defer api.client.CloseIdleConnections()
 	agent := params.Agent
 	ctx := params.Context
 	// do we have an existing token that we have rolled out previously?

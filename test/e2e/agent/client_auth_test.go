@@ -83,7 +83,8 @@ func TestClientAuthRequiredTransition_StandaloneAgent(t *testing.T) {
 }
 
 // TestClientAuthCustomCertificate_StandaloneAgent tests that a standalone Agent works with a user-provided
-// client certificate when Elasticsearch requires client authentication.
+// client certificate when Elasticsearch requires client authentication. It then rotates the user-provided client
+// certificate and the Elasticsearch HTTP CA, and checks that the Agent keeps sending data.
 func TestClientAuthRequiredCustomCertificate_StandaloneAgent(t *testing.T) {
 	if test.Ctx().TestLicense == "" {
 		t.Skip("Skipping client authentication test: no enterprise test license configured")
@@ -116,11 +117,20 @@ func TestClientAuthRequiredCustomCertificate_StandaloneAgent(t *testing.T) {
 
 	certPEM, keyPEM := helper.GenerateSelfSignedClientCert(t, name)
 
+	agents := []agentDataStream{
+		{agent: agentBuilder, dataStream: "metrics-system.cpu-default"},
+	}
 	agentWrapped := test.WrappedBuilder{
 		BuildingThis: agentBuilder,
 		PostCheckSteps: func(k *test.K8sClient) test.StepList {
 			return test.StepList{clientauth.CheckClientCertificateDataStep(k, namespace, esBuilder.Elasticsearch.Name,
-				agentcontroller.AgentAssociationLabelName, agentBuilder.Agent.Name, certPEM, keyPEM)}
+				agentcontroller.AgentAssociationLabelName, agentBuilder.Agent.Name, certPEM, keyPEM)}.
+				WithSteps(
+					certRotationSteps(t, k, esBuilder.Elasticsearch, agents, "client certificate and CA",
+						esHTTPCARotationSteps(t, k, esBuilder.Elasticsearch),
+						userClientCertRotationSteps(t, k, esClientCertChecks(t.Context(), k, esBuilder.Elasticsearch),
+							userCertSecretName, name, agentBuilder.Agent.Name),
+					))
 		},
 	}
 
@@ -200,7 +210,8 @@ func TestClientAuthRequiredTransition_FleetAgent(t *testing.T) {
 }
 
 // TestClientAuthCustomCertificate_FleetAgent tests that a fleet-managed Agent uses the same user-provided
-// client certificate as its Fleet Server when Elasticsearch requires client authentication.
+// client certificate as its Fleet Server when Elasticsearch requires client authentication. It then rotates the
+// user-provided client certificate, and checks that Fleet Server and the Agent keep sending data.
 func TestClientAuthRequiredCustomCertificate_FleetAgent(t *testing.T) {
 	if test.Ctx().TestLicense == "" {
 		t.Skip("Skipping client authentication test: no enterprise test license configured")
@@ -247,39 +258,25 @@ func TestClientAuthRequiredCustomCertificate_FleetAgent(t *testing.T) {
 
 	certPEM, keyPEM := helper.GenerateSelfSignedClientCert(t, name)
 
+	agents := fleetAgentsDataStreams(fleetServerBuilder, agentBuilder)
 	// Wrap the agent builder to add post-check verification steps.
 	agentWrapped := test.WrappedBuilder{
 		BuildingThis: agentBuilder,
 		PostCheckSteps: func(k *test.K8sClient) test.StepList {
-			return test.StepList{clientauth.CheckClientCertificateDataStep(k, namespace, esBuilder.Elasticsearch.Name, agentcontroller.AgentAssociationLabelName, fleetServerBuilder.Agent.Name, certPEM, keyPEM)}.
-				WithSteps(test.StepList{
-					{
-						Name: "Verify fleet-managed Agent has transitive client cert configured",
-						Test: test.Eventually(func() error {
-							var ag agentv1alpha1.Agent
-							if err := k.Client.Get(context.Background(), types.NamespacedName{
-								Namespace: namespace,
-								Name:      agentBuilder.Agent.Name,
-							}, &ag); err != nil {
-								return err
-							}
-							for _, assoc := range ag.GetAssociations() {
-								if assoc.AssociationType() != commonv1.FleetServerAssociationType {
-									continue
-								}
-								conf, err := assoc.AssociationConf()
-								if err != nil {
-									return err
-								}
-								if conf == nil || conf.TransitiveESRef == nil || !conf.TransitiveESRef.ClientCertIsConfigured() {
-									return fmt.Errorf("fleet-managed Agent should have a transitive ES client cert configured")
-								}
-								return nil
-							}
-							return fmt.Errorf("fleet-managed Agent has no Fleet Server association")
-						}),
-					},
-				})
+			return test.StepList{
+				clientauth.CheckClientCertificateDataStep(k, namespace, esBuilder.Elasticsearch.Name, agentcontroller.AgentAssociationLabelName, fleetServerBuilder.Agent.Name, certPEM, keyPEM),
+				checkFleetServerAssociationStep(t.Context(), k, agentBuilder.Ref().NamespacedName(),
+					"Verify fleet-managed Agent has transitive client cert configured",
+					func(conf *commonv1.AssociationConf) error {
+						if conf == nil || conf.TransitiveESRef == nil || !conf.TransitiveESRef.ClientCertIsConfigured() {
+							return fmt.Errorf("fleet-managed Agent should have a transitive ES client cert configured")
+						}
+						return nil
+					}),
+			}.
+				WithSteps(certRotationSteps(t, k, esBuilder.Elasticsearch, agents, "client certificate",
+					userClientCertRotationSteps(t, k, esClientCertChecks(t.Context(), k, esBuilder.Elasticsearch),
+						userCertSecretName, name, fleetServerBuilder.Agent.Name)))
 		},
 	}
 
@@ -290,7 +287,9 @@ func TestClientAuthRequiredCustomCertificate_FleetAgent(t *testing.T) {
 
 // TestClientAuthRequiredCustomCertificate_FleetServerToAgent tests that a fleet-managed Agent uses a user-provided
 // client certificate when connecting to a Fleet Server that has client authentication enabled, and that the Fleet
-// Server accepts a client certificate issued by a CA of spec.http.tls.client.certificateAuthorities.
+// Server accepts a client certificate issued by a CA of spec.http.tls.client.certificateAuthorities. It then rotates
+// the Fleet Server HTTP CA, the user-provided client certificate and the client CAs, and checks that the Fleet Server
+// uses the rotated certificates and that the Pods are restarted only for versions without certificate hot-reload.
 func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 	if test.Ctx().TestLicense == "" {
 		t.Skip("Skipping client authentication test: no enterprise test license configured")
@@ -322,7 +321,10 @@ func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 		WithFleetAgentDataStreamsValidation()
 	fleetServerBuilder.Agent.Spec.HTTP.TLS.Client.CertificateAuthorities = commonv1.ConfigMapRef{ConfigMapName: caConfigMapName}
 
-	kbBuilder = kbBuilder.WithConfig(fleetConfigWithOutputsForKibana(t, fleetServerBuilder.Agent.Spec.Version, esBuilder.Ref(), fleetServerBuilder.Ref()))
+	kbBuilder = kbBuilder.WithConfig(fleetConfigWithOutputsForKibanaAndPolicies(
+		// don't include Kubernetes policy here, see https://github.com/elastic/cloud-on-k8s/issues/9485
+		t, fleetServerBuilder.Agent.Spec.Version, esBuilder.Ref(), fleetServerBuilder.Ref(), []byte(E2EFleetPoliciesWithSystemOnly),
+	))
 
 	agentBuilder := agent.NewBuilder(name+"-ea").
 		WithRoles(agent.AgentFleetModeRoleName).
@@ -340,7 +342,10 @@ func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 	caPEM, ca, caKey := helper.GenerateCA(t, name+"-client-ca")
 	caClientCertPEM, caClientKeyPEM := helper.GenerateClientCertSignedBy(t, name+"-client", ca, caKey)
 
-	// Wrap the agent builder to verify the custom cert is used in the fleet-server trust bundle.
+	fleetServerNSN := fleetServerBuilder.Ref().NamespacedName()
+
+	// Wrap the agent builder to verify the custom cert is used in the fleet-server trust bundle, then rotate the Fleet
+	// Server HTTP CA, the user-provided client certificate and the client CAs.
 	agentWrapped := test.WrappedBuilder{
 		BuildingThis: agentBuilder,
 		PostCheckSteps: func(k *test.K8sClient) test.StepList {
@@ -354,36 +359,26 @@ func TestClientAuthRequiredCustomCertificate_FleetServerToAgent(t *testing.T) {
 						if err != nil {
 							return err
 						}
-						return agent.CheckFleetServerStatus(t.Context(), k, fleetServerBuilder.Ref().NamespacedName(), &clientCert)
+						return agent.CheckFleetServerStatus(t.Context(), k, fleetServerNSN, &clientCert)
 					}),
 				},
-				{
-					Name: "Verify fleet-managed Agent has fleet-server client cert configured",
-					Test: test.Eventually(func() error {
-						var ag agentv1alpha1.Agent
-						if err := k.Client.Get(context.Background(), types.NamespacedName{
-							Namespace: namespace,
-							Name:      agentBuilder.Agent.Name,
-						}, &ag); err != nil {
-							return err
+				checkFleetServerAssociationStep(t.Context(), k, agentBuilder.Ref().NamespacedName(),
+					"Verify fleet-managed Agent has fleet-server client cert configured",
+					func(conf *commonv1.AssociationConf) error {
+						if conf == nil || !conf.ClientCertIsConfigured() {
+							return fmt.Errorf("fleet-managed Agent should have a fleet-server client cert configured")
 						}
-						for _, assoc := range ag.GetAssociations() {
-							if assoc.AssociationType() != commonv1.FleetServerAssociationType {
-								continue
-							}
-							conf, err := assoc.AssociationConf()
-							if err != nil {
-								return err
-							}
-							if conf == nil || !conf.ClientCertIsConfigured() {
-								return fmt.Errorf("fleet-managed Agent should have a fleet-server client cert configured")
-							}
-							return nil
-						}
-						return fmt.Errorf("fleet-managed Agent has no Fleet Server association")
+						return nil
 					}),
-				},
-			}
+			}.WithSteps(
+				fleetServerCertRotationSteps(t, k, kbBuilder.Kibana, esBuilder.Ref().NamespacedName(), fleetServerBuilder, agentBuilder, "certificates",
+					fleetServerHTTPCARotationSteps(t, k, fleetServerNSN),
+					userClientCertRotationSteps(t, k, fleetServerClientCertChecks(t.Context(), k, fleetServerNSN),
+						userCertSecretName, name, agentBuilder.Agent.Name),
+					fleetServerClientCARotationSteps(t, k, fleetServerNSN, caConfigMapName, name,
+						caClientCertPEM, caClientKeyPEM),
+				),
+			)
 		},
 	}
 
@@ -460,32 +455,14 @@ func TestClientAuthRequired_FleetServerToAgent(t *testing.T) {
 			return test.StepList{
 				// Verify 1 client certificate exists (from the elastic-agent connecting to fleet-server)
 				clientauth.CheckClientCertificatesCountStep(k, namespace, fleetServerBuilder.Agent.Name, 1),
-				{
-					Name: "Verify fleet-managed Agent has auto-generated fleet-server client cert configured",
-					Test: test.Eventually(func() error {
-						var ag agentv1alpha1.Agent
-						if err := k.Client.Get(context.Background(), types.NamespacedName{
-							Namespace: namespace,
-							Name:      agentBuilder.Agent.Name,
-						}, &ag); err != nil {
-							return err
+				checkFleetServerAssociationStep(t.Context(), k, agentBuilder.Ref().NamespacedName(),
+					"Verify fleet-managed Agent has auto-generated fleet-server client cert configured",
+					func(conf *commonv1.AssociationConf) error {
+						if conf == nil || !conf.ClientCertIsConfigured() {
+							return fmt.Errorf("fleet-managed Agent should have an auto-generated fleet-server client cert configured")
 						}
-						for _, assoc := range ag.GetAssociations() {
-							if assoc.AssociationType() != commonv1.FleetServerAssociationType {
-								continue
-							}
-							conf, err := assoc.AssociationConf()
-							if err != nil {
-								return err
-							}
-							if conf == nil || !conf.ClientCertIsConfigured() {
-								return fmt.Errorf("fleet-managed Agent should have an auto-generated fleet-server client cert configured")
-							}
-							return nil
-						}
-						return fmt.Errorf("fleet-managed Agent has no Fleet Server association")
+						return nil
 					}),
-				},
 			}
 		},
 	}
@@ -509,6 +486,30 @@ func TestClientAuthRequired_FleetServerToAgent(t *testing.T) {
 	}
 
 	test.RunMutations(t, []test.Builder{esWithLicense, kbBuilder, fleetServerBuilder, agentWrapped}, []test.Builder{fsMutatedWrapped})
+}
+
+// checkFleetServerAssociationStep returns a step checking the Fleet Server association conf of the given Agent.
+func checkFleetServerAssociationStep(ctx context.Context, k *test.K8sClient, agentNSN types.NamespacedName, name string, check func(*commonv1.AssociationConf) error) test.Step {
+	return test.Step{
+		Name: name,
+		Test: test.Eventually(func() error {
+			var ag agentv1alpha1.Agent
+			if err := k.Client.Get(ctx, agentNSN, &ag); err != nil {
+				return err
+			}
+			for _, assoc := range ag.GetAssociations() {
+				if assoc.AssociationType() != commonv1.FleetServerAssociationType {
+					continue
+				}
+				conf, err := assoc.AssociationConf()
+				if err != nil {
+					return err
+				}
+				return check(conf)
+			}
+			return fmt.Errorf("fleet-managed Agent has no Fleet Server association")
+		}),
+	}
 }
 
 // fleetConfigWithOutputsForKibana is a convenience wrapper around fleetConfigWithOutputsForKibanaAndPolicies

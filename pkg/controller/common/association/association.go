@@ -19,19 +19,46 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
+type configHashOptions struct {
+	skipCA         bool
+	skipClientCert bool
+}
+
+// ConfigHashOption customises which secrets WriteAssocsToConfigHash includes in the configHash.
+type ConfigHashOption func(*configHashOptions)
+
+// SkipCA excludes the CA certificates from the configHash, for workloads that hot-reload them from disk.
+func SkipCA() ConfigHashOption {
+	return func(o *configHashOptions) { o.skipCA = true }
+}
+
+// SkipClientCert excludes the client certificates and keys from the configHash, for workloads that hot-reload them from disk.
+func SkipClientCert() ConfigHashOption {
+	return func(o *configHashOptions) { o.skipClientCert = true }
+}
+
 // WriteAssocsToConfigHash dereferences auth, CA, client cert and custom secrets (if any) to include it in the configHash.
-func WriteAssocsToConfigHash(client k8s.Client, associations []commonv1.Association, configHash hash.Hash) error {
+// CA and client cert secrets can be excluded through options.
+func WriteAssocsToConfigHash(client k8s.Client, associations []commonv1.Association, configHash hash.Hash, opts ...ConfigHashOption) error {
+	var o configHashOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	for _, assoc := range associations {
 		if err := writeAuthSecretToConfigHash(client, assoc, configHash); err != nil {
 			return err
 		}
-		if err := writeCASecretToConfigHash(client, assoc, configHash); err != nil {
-			return err
+		if !o.skipCA {
+			if err := writeCASecretToConfigHash(client, assoc, configHash); err != nil {
+				return err
+			}
 		}
-		if err := writeClientCertSecretToConfigHash(client, assoc, configHash); err != nil {
-			return err
+		if !o.skipClientCert {
+			if err := writeClientCertSecretToConfigHash(client, assoc, configHash); err != nil {
+				return err
+			}
 		}
-		if err := writeUnmanagedSecretToConfigHash(client, assoc, configHash); err != nil {
+		if err := writeUnmanagedSecretToConfigHash(client, assoc, configHash, o.skipCA); err != nil {
 			return err
 		}
 	}
@@ -121,7 +148,7 @@ func writeClientCertSecretToConfigHash(client k8s.Client, assoc commonv1.Associa
 	return nil
 }
 
-func writeUnmanagedSecretToConfigHash(client k8s.Client, assoc commonv1.Association, configHash hash.Hash) error {
+func writeUnmanagedSecretToConfigHash(client k8s.Client, assoc commonv1.Association, configHash hash.Hash, skipCA bool) error {
 	if !assoc.AssociationRef().IsExternal() {
 		return nil
 	}
@@ -129,6 +156,9 @@ func writeUnmanagedSecretToConfigHash(client k8s.Client, assoc commonv1.Associat
 	info, err := association.GetUnmanagedAssociationConnectionInfoFromSecret(client, assoc)
 	if err != nil {
 		return err
+	}
+	if skipCA {
+		info.CaCert = ""
 	}
 
 	commonhash.WriteHashObject(configHash, info)
