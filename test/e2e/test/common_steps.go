@@ -45,7 +45,8 @@ func CreateEnterpriseLicenseSecret(t *testing.T, k *K8sClient, secretName string
 	t.Helper()
 	Eventually(func() error {
 		sec := corev1.Secret{
-			Namespace: Ctx().ManagedNamespace(0),
+			// operator licenses are only honored in the operator namespace
+			Namespace: Ctx().Operator.Namespace,
 			Name:      secretName,
 			Labels: map[string]string{
 				commonv1.TypeLabelName:    license.Type,

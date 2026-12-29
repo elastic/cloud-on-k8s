@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
@@ -33,11 +34,16 @@ func NewError(src runtime.Object, err error) error {
 	return &Error{Source: src, Err: err}
 }
 
-// EnterpriseLicensesOrErrors lists all Enterprise licenses and all errors encountered during retrieval.
-func EnterpriseLicensesOrErrors(c k8s.Client) ([]EnterpriseLicense, []error) {
+// EnterpriseLicensesOrErrors lists all Enterprise licenses in the operator namespace and all errors encountered during
+// retrieval. License secrets in any other namespace are ignored.
+func EnterpriseLicensesOrErrors(c k8s.Client, operatorNamespace string) ([]EnterpriseLicense, []error) {
+	if operatorNamespace == "" {
+		// an empty namespace would list license secrets across all namespaces
+		return nil, []error{pkgerrors.New("operator namespace is required to list enterprise licenses")}
+	}
 	licenseList := corev1.SecretList{}
 	matchingLabels := NewLicenseByScopeSelector(LicenseScopeOperator)
-	err := c.List(context.Background(), &licenseList, matchingLabels)
+	err := c.List(context.Background(), &licenseList, client.InNamespace(operatorNamespace), matchingLabels)
 	if err != nil {
 		return nil, []error{err}
 	}
@@ -55,9 +61,9 @@ func EnterpriseLicensesOrErrors(c k8s.Client) ([]EnterpriseLicense, []error) {
 	return licenses, errors
 }
 
-// EnterpriseLicenses lists all Enterprise licenses or an aggregate error
-func EnterpriseLicenses(c k8s.Client) ([]EnterpriseLicense, error) {
-	licenses, errors := EnterpriseLicensesOrErrors(c)
+// EnterpriseLicenses lists all Enterprise licenses in the operator namespace or an aggregate error
+func EnterpriseLicenses(c k8s.Client, operatorNamespace string) ([]EnterpriseLicense, error) {
+	licenses, errors := EnterpriseLicensesOrErrors(c, operatorNamespace)
 	return licenses, utilerrors.NewAggregate(errors)
 }
 

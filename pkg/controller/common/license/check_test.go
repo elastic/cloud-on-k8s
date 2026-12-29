@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -156,6 +157,17 @@ func Test_CurrentEnterpriseLicense(t *testing.T) {
 	statusSecret, err := ExpectedTrialStatus(testNS, types.NamespacedName{}, trialState)
 	require.NoError(t, err)
 
+	// a valid license secret outside the operator namespace
+	validLicenseOtherNS := asClientObject(withSignature(validLicenseFixture, signatureBytes))
+	validLicenseOtherNS.SetNamespace("tenant")
+	// an unparseable license secret outside the operator namespace
+	invalidLicenseOtherNS := &corev1.Secret{
+		Namespace: "tenant",
+		Name:      "not-a-license",
+		Labels:    map[string]string{LicenseLabelScope: string(LicenseScopeOperator)},
+		Data:      map[string][]byte{FileName: []byte("this is not a license")},
+	}
+
 	type fields struct {
 		initialObjects    []client.Object
 		operatorNamespace string
@@ -169,6 +181,37 @@ func Test_CurrentEnterpriseLicense(t *testing.T) {
 		wantErr  bool
 		wantType OperatorLicenseType
 	}{
+		{
+			name: "empty operator namespace: FAIL",
+			fields: fields{
+				initialObjects:    validLicense,
+				operatorNamespace: "",
+				publicKey:         publicKeyBytesFixture(t),
+			},
+			want:    false,
+			wantErr: true,
+		},
+		{
+			name: "valid enterprise license outside the operator namespace is ignored: OK",
+			fields: fields{
+				initialObjects:    []client.Object{validLicenseOtherNS},
+				operatorNamespace: "test-system",
+				publicKey:         publicKeyBytesFixture(t),
+			},
+			want:    false,
+			wantErr: false,
+		},
+		{
+			name: "unparseable license outside the operator namespace is ignored: OK",
+			fields: fields{
+				initialObjects:    []client.Object{validLicense[0], invalidLicenseOtherNS},
+				operatorNamespace: "test-system",
+				publicKey:         publicKeyBytesFixture(t),
+			},
+			want:     true,
+			wantType: LicenseTypeEnterprise,
+			wantErr:  false,
+		},
 		{
 			name: "get valid enterprise license: OK",
 			fields: fields{

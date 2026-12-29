@@ -49,7 +49,7 @@ func TestReconcile(t *testing.T) {
 	checker := license.NewLicenseChecker(c, operatorNs)
 	// test trial initialisation on create
 	validateTrialStatus(t, checker, true)
-	licenses, err := license.EnterpriseLicenses(c)
+	licenses, err := license.EnterpriseLicenses(c, operatorNs)
 	require.NoError(t, err)
 	require.Equal(t, 1, len(licenses))
 	trialLicense := licenses[0]

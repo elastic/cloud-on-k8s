@@ -422,9 +422,10 @@ func TestDriver_reconcileCriticalStepsWhilePaused(t *testing.T) {
 
 			reconcileState := reconcile.MustNewState(elasticsearch)
 			d := &Driver{
-				Client:         k8sClient,
-				ES:             elasticsearch,
-				ReconcileState: reconcileState,
+				Client:             k8sClient,
+				ES:                 elasticsearch,
+				OperatorParameters: operator.Parameters{OperatorNamespace: "elastic-system"},
+				ReconcileState:     reconcileState,
 				Expectations: &expectations.Expectations{
 					ExpectedGenerations:  expectations.NewExpectedGenerations(k8sClient, nil),
 					ExpectedPodDeletions: expectations.NewExpectedPodDeletions(k8sClient),
@@ -889,6 +890,7 @@ func TestDriver_reconcileWithSharedState_clientCAsErr(t *testing.T) {
 			d.ES = es
 			d.Version = version.MustParse(es.Spec.Version)
 			d.LicenseChecker = license.MockLicenseChecker{}
+			d.OperatorParameters.OperatorNamespace = "elastic-system"
 			d.Parameters.DynamicWatches = watches.NewDynamicWatches("testCtr")
 			d.ReconcileState = reconcileState
 			d.Expectations = expectations.NewExpectations(k8sClient, &appsv1.StatefulSet{})

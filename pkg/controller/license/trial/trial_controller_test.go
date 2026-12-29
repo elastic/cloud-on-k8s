@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	toolsevents "k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -142,11 +143,36 @@ func TestReconcileTrials_Reconcile(t *testing.T) {
 		trialState licensing.TrialState
 	}
 	tests := []struct {
-		name       string
-		fields     fields
-		wantErr    bool
-		assertions func(c k8s.Client)
+		name string
+		// requestNamespace overrides the namespace of the reconciled trial secret, defaults to the operator namespace
+		requestNamespace string
+		fields           fields
+		wantErr          bool
+		assertions       func(c k8s.Client)
 	}{
+		{
+			name:             "trial secret outside the operator namespace is ignored",
+			requestNamespace: "tenant",
+			fields: fields{
+				Client: func() k8s.Client {
+					sec := trialLicenseSecretSample(true, nil)
+					sec.Namespace = "tenant"
+					return k8s.NewFakeClient(sec)
+				}(),
+			},
+			wantErr: false,
+			assertions: func(c k8s.Client) {
+				// the trial must not be started
+				var trialStatusSecret corev1.Secret
+				err := c.Get(t.Context(), types.NamespacedName{Namespace: testNs, Name: licensing.TrialStatusSecretKey}, &trialStatusSecret)
+				require.True(t, apierrors.IsNotFound(err))
+				// the trial secret must be left untouched
+				var sec corev1.Secret
+				require.NoError(t, c.Get(t.Context(), types.NamespacedName{Namespace: "tenant", Name: trialLicenseName}, &sec))
+				require.Empty(t, sec.Data)
+				require.NotContains(t, sec.Annotations, licensing.LicenseInvalidAnnotation)
+			},
+		},
 		{
 			name: "trial secret needs accepted EULA",
 			fields: fields{
@@ -302,8 +328,12 @@ func TestReconcileTrials_Reconcile(t *testing.T) {
 				recorder:          toolsevents.NewFakeRecorder(10),
 				trialState:        tt.fields.trialState,
 			}
+			requestNamespace := testNs
+			if tt.requestNamespace != "" {
+				requestNamespace = tt.requestNamespace
+			}
 			_, err := r.Reconcile(context.Background(), reconcile.Request{
-				Namespace: testNs,
+				Namespace: requestNamespace,
 				Name:      trialLicenseName,
 			})
 			if (err != nil) != tt.wantErr {
@@ -438,6 +468,82 @@ func TestReconcileTrials_reconcileTrialStatus(t *testing.T) {
 				}, &sec))
 				tt.assertions(r, sec)
 			}
+		})
+	}
+}
+
+func Test_trialLicenseRequestForSecret(t *testing.T) {
+	trialLicense := func(namespace string) corev1.Secret {
+		return corev1.Secret{
+			Namespace: namespace,
+			Name:      trialLicenseName,
+			Labels:    map[string]string{licensing.LicenseLabelType: string(licensing.LicenseTypeEnterpriseTrial)},
+		}
+	}
+	trialStatus := func(namespace, licenseNamespace string) corev1.Secret {
+		return corev1.Secret{
+			Namespace: namespace,
+			Name:      licensing.TrialStatusSecretKey,
+			Annotations: map[string]string{
+				licensing.TrialLicenseSecretNamespace: licenseNamespace,
+				licensing.TrialLicenseSecretName:      trialLicenseName,
+			},
+		}
+	}
+
+	tests := []struct {
+		name        string
+		secret      corev1.Secret
+		wantRequest reconcile.Request
+		wantEnqueue bool
+	}{
+		{
+			name:        "trial license in the operator namespace",
+			secret:      trialLicense(testNs),
+			wantRequest: reconcile.Request{NamespacedName: trialLicenseNsn},
+			wantEnqueue: true,
+		},
+		{
+			name:        "trial license outside the operator namespace",
+			secret:      trialLicense("tenant"),
+			wantEnqueue: false,
+		},
+		{
+			name:        "trial status in the operator namespace pointing to the operator namespace",
+			secret:      trialStatus(testNs, testNs),
+			wantRequest: reconcile.Request{NamespacedName: trialLicenseNsn},
+			wantEnqueue: true,
+		},
+		{
+			name:        "trial status in the operator namespace pointing to another namespace",
+			secret:      trialStatus(testNs, "tenant"),
+			wantEnqueue: false,
+		},
+		{
+			name: "trial status without a trial license name",
+			secret: corev1.Secret{
+				Namespace:   testNs,
+				Name:        licensing.TrialStatusSecretKey,
+				Annotations: map[string]string{licensing.TrialLicenseSecretNamespace: testNs},
+			},
+			wantEnqueue: false,
+		},
+		{
+			name:        "trial status outside the operator namespace",
+			secret:      trialStatus("tenant", testNs),
+			wantEnqueue: false,
+		},
+		{
+			name:        "unrelated secret in the operator namespace",
+			secret:      corev1.Secret{Namespace: testNs, Name: "unrelated"},
+			wantEnqueue: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotRequest, gotEnqueue := trialLicenseRequestForSecret(tt.secret, testNs)
+			require.Equal(t, tt.wantEnqueue, gotEnqueue)
+			require.Equal(t, tt.wantRequest, gotRequest)
 		})
 	}
 }

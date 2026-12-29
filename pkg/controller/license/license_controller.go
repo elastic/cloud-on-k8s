@@ -16,7 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	toolsevents "k8s.io/client-go/tools/events"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -123,70 +122,33 @@ func addWatches(mgr manager.Manager, c controller.Controller, r *ReconcileLicens
 	}
 
 	if err := c.Watch(watches.NamespacedKind(r.NamespaceMatcher, mgr.GetCache(), &corev1.Secret{},
-		handler.TypedEnqueueRequestsFromMapFunc[*corev1.Secret](func(ctx context.Context, secret *corev1.Secret) []reconcile.Request {
-			if !license.IsOperatorLicense(*secret) {
-				return nil
-			}
-
-			// if a license is added/modified we want to update for potentially all clusters managed by this instance
-			// of ECK which is why we are listing all Elasticsearch clusters here and trigger a reconciliation
-			rs, err := reconcileRequestsForAllClusters(r.Client, log)
-			if err != nil {
-				// dropping the event(s) at this point
-				log.Error(err, "failed to list affected clusters in enterprise license watch")
-				return nil
-			}
-			return rs
-		}),
+		handler.TypedEnqueueRequestsFromMapFunc[*corev1.Secret](licenseSecretRequests(r.Client, r.OperatorNamespace, log)),
 	)); err != nil {
 		return err
 	}
 
-	// no-op when the dynamic namespace selector is disabled
-	return watches.WatchNamespaceScopeChange(c, mgr.GetCache(), r.NamespaceMatcher, namespaceFlipRequests(mgr.GetCache(), r.Client, ulog.Log))
+	// no-op when the dynamic namespace selector is disabled. License secrets live in the operator namespace, which never flips.
+	return watches.WatchNamespaceScopeChange(c, mgr.GetCache(), r.NamespaceMatcher, watches.ReconcileObjectsInNamespace(mgr.GetCache(), func() client.ObjectList {
+		return &esv1.ElasticsearchList{}
+	}))
 }
 
-// namespaceFlipRequests returns the mapper deciding which Elasticsearch clusters to reconcile when a
-// namespace's selector match state flips. If the flipped namespace holds an operator license secret,
-// the licensing outcome may change for every cluster, so all clusters are reconciled. Otherwise only
-// the clusters in the flipped namespace are affected.
-//
-// The two clients are used deliberately: lookups inside the flipped namespace go through the cache
-// (ch) directly because the filtering client would hide the namespace's contents when it is being
-// descoped, and we still need to see them to decide what to re-enqueue. The cluster-wide list in
-// reconcileRequestsForAllClusters goes through the filtering client (clt) instead: its match state
-// is already updated when the flip event fires, so it yields exactly the clusters currently in
-// scope — including the newly scoped namespace and excluding the descoped one, whose clusters we
-// must not reconcile.
-func namespaceFlipRequests(ch cache.Cache, clt client.Client, log logr.Logger) func(context.Context, *corev1.Namespace) []reconcile.Request {
-	return func(ctx context.Context, ns *corev1.Namespace) []reconcile.Request {
-		var licenseSecrets corev1.SecretList
-		if err := ch.List(ctx, &licenseSecrets, client.InNamespace(ns.Name), license.NewLicenseByScopeSelector(license.LicenseScopeOperator)); err != nil {
-			log.Error(err, "failed to list license secrets in namespace flip watch", "namespace", ns.Name)
+// licenseSecretRequests returns the mapper deciding which Elasticsearch clusters to reconcile when a secret changes.
+// Only operator license secrets in the operator namespace are taken into account.
+func licenseSecretRequests(c k8s.Client, operatorNamespace string, log logr.Logger) handler.TypedMapFunc[*corev1.Secret, reconcile.Request] {
+	return func(ctx context.Context, secret *corev1.Secret) []reconcile.Request {
+		if secret.Namespace != operatorNamespace || !license.IsOperatorLicense(*secret) {
 			return nil
 		}
 
-		// the flipped namespace carries a license with it: the licensing outcome may change for every cluster.
-		if len(licenseSecrets.Items) > 0 {
-			rs, err := reconcileRequestsForAllClusters(clt, log)
-			if err != nil {
-				log.Error(err, "failed to list all clusters in namespace flip watch")
-				return nil
-			}
-			return rs
-		}
-
-		// no license involved: only the clusters in the flipped namespace are affected.
-		var clusters esv1.ElasticsearchList
-		if err := ch.List(ctx, &clusters, client.InNamespace(ns.Name)); err != nil {
-			log.Error(err, "failed to list clusters in namespace flip watch", "namespace", ns.Name)
+		// a license change may affect every cluster
+		rs, err := reconcileRequestsForAllClusters(ctx, c, log)
+		if err != nil {
+			// dropping the event(s) at this point
+			log.Error(err, "failed to list affected clusters in enterprise license watch")
 			return nil
 		}
-		reqs := make([]reconcile.Request, 0, len(clusters.Items))
-		for i := range clusters.Items {
-			reqs = append(reqs, reconcile.Request{NamespacedName: k8s.ExtractNamespacedName(&clusters.Items[i])})
-		}
-		return reqs
+		return rs
 	}
 }
 
@@ -204,7 +166,7 @@ type ReconcileLicenses struct {
 
 // findLicense tries to find the best Elastic stack license available.
 func (r *ReconcileLicenses) findLicense(ctx context.Context, c k8s.Client, checker license.Checker, minVersion *version.Version) (esclient.License, string, bool) {
-	licenseList, errs := license.EnterpriseLicensesOrErrors(c)
+	licenseList, errs := license.EnterpriseLicensesOrErrors(c, r.OperatorNamespace)
 	if len(errs) > 0 {
 		ulog.FromContext(ctx).Error(utilerrors.NewAggregate(errs), "Ignoring invalid license objects")
 		recordInvalidLicenseEvents(errs, r.recorder)

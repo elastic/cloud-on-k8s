@@ -124,7 +124,7 @@ func (ltctx *LicenseTestContext) CreateEnterpriseTrialLicenseSecret(secretName s
 		Name: "Creating enterprise trial license secret",
 		Test: test.Eventually(func() error {
 			sec := corev1.Secret{
-				Namespace: test.Ctx().ManagedNamespace(0),
+				Namespace: test.Ctx().Operator.Namespace,
 				Name:      secretName,
 				Labels: map[string]string{
 					license.LicenseLabelType: string(license.LicenseTypeEnterpriseTrial),
@@ -145,7 +145,7 @@ func (ltctx *LicenseTestContext) checkEnterpriseTrialLicenseValidation(secretNam
 		Test: test.Eventually(func() error {
 			var licenseSecret corev1.Secret
 			err := ltctx.k.Client.Get(context.Background(), types.NamespacedName{
-				Namespace: test.Ctx().ManagedNamespace(0),
+				Namespace: test.Ctx().Operator.Namespace,
 				Name:      secretName,
 			}, &licenseSecret)
 			if err != nil {
@@ -174,7 +174,7 @@ func (ltctx *LicenseTestContext) DeleteEnterpriseLicenseSecret(licenseSecretName
 		Test: test.Eventually(func() error {
 			// Delete operator license secret
 			sec := corev1.Secret{
-				Namespace: test.Ctx().ManagedNamespace(0),
+				Namespace: test.Ctx().Operator.Namespace,
 				Name:      licenseSecretName,
 			}
 			err := ltctx.k.Client.Delete(context.Background(), &sec)

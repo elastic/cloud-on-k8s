@@ -46,7 +46,8 @@ func TestReconcile(t *testing.T) {
 		r := &ReconcileLicenses{
 			Client: mgr.GetClient(),
 			Parameters: operator.Parameters{
-				NamespaceMatcher: nsmatch.NewNamespaceMatcher(nil, "elastic-system"),
+				OperatorNamespace: "elastic-system",
+				NamespaceMatcher:  nsmatch.NewNamespaceMatcher(nil, "elastic-system"),
 			},
 			checker: license.MockLicenseChecker{EnterpriseEnabled: true},
 		}
