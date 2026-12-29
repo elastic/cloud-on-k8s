@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,10 +17,13 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	toolsevents "k8s.io/client-go/tools/events"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/events"
 	commonlicense "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/license"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/client"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/chrono"
@@ -123,22 +127,93 @@ func enterpriseLicense(t *testing.T, licenseType client.ElasticsearchLicenseType
 	bytes, err := json.Marshal(license)
 	require.NoError(t, err)
 	return &corev1.Secret{
-		Labels: commonlicense.LabelsForOperatorScope(license.License.Type),
+		Namespace: testOperatorNamespace,
+		Name:      "eck-license",
+		Labels:    commonlicense.LabelsForOperatorScope(license.License.Type),
 		Data: map[string][]byte{
 			commonlicense.FileName: bytes,
 		},
 	}
 }
 
+const testOperatorNamespace = "elastic-system"
+
 func TestReconcileLicenses_reconcileInternal(t *testing.T) {
+	existingClusterLicense := func() *corev1.Secret {
+		return &corev1.Secret{
+			Name:      esv1.LicenseSecretName("cluster"),
+			Namespace: "namespace",
+			Data:      map[string][]byte{commonlicense.FileName: []byte("{}")},
+		}
+	}
+	malformedLicense := func() *corev1.Secret {
+		return &corev1.Secret{
+			Namespace: testOperatorNamespace,
+			Name:      "malformed-license",
+			Labels:    map[string]string{commonlicense.LicenseLabelScope: string(commonlicense.LicenseScopeOperator)},
+			Data:      map[string][]byte{commonlicense.FileName: []byte("this is not a license")},
+		}
+	}
+	failSecretList := &interceptor.Funcs{
+		List: func(ctx context.Context, c crclient.WithWatch, list crclient.ObjectList, opts ...crclient.ListOption) error {
+			if _, ok := list.(*corev1.SecretList); ok {
+				return errors.New("simulated list failure")
+			}
+			return c.List(ctx, list, opts...)
+		},
+	}
+
 	tests := []struct {
 		name               string
 		cluster            *esv1.Elasticsearch
 		k8sResources       []crclient.Object
+		interceptorFuncs   *interceptor.Funcs
+		checkerErr         error
 		wantErr            string
 		wantClusterLicense bool
 		wantRequeueAfter   bool
+		// wantInvalidLicenseEvents is the number of InvalidLicense warning events expected
+		wantInvalidLicenseEvents int
 	}{
+		{
+			name:    "malformed license next to a valid license: report it and apply the cluster license",
+			cluster: cluster,
+			k8sResources: []crclient.Object{
+				enterpriseLicense(t, client.ElasticsearchLicenseTypePlatinum, 1, false),
+				malformedLicense(),
+				cluster,
+			},
+			wantErr:                  "",
+			wantClusterLicense:       true,
+			wantRequeueAfter:         true,
+			wantInvalidLicenseEvents: 1,
+		},
+		{
+			name:    "error checking license validity: keep cluster license",
+			cluster: cluster,
+			k8sResources: []crclient.Object{
+				enterpriseLicense(t, client.ElasticsearchLicenseTypePlatinum, 1, false),
+				existingClusterLicense(),
+				cluster,
+			},
+			checkerErr:         errors.New("simulated validity check failure"),
+			wantErr:            "simulated validity check failure",
+			wantClusterLicense: true,
+			wantRequeueAfter:   false,
+		},
+		{
+			name:    "error listing license secrets: keep cluster license",
+			cluster: cluster,
+			k8sResources: []crclient.Object{
+				enterpriseLicense(t, client.ElasticsearchLicenseTypePlatinum, 1, false),
+				existingClusterLicense(),
+				cluster,
+			},
+			interceptorFuncs:   failSecretList,
+			wantErr:            "simulated list failure",
+			wantClusterLicense: true,
+			wantRequeueAfter:   false,
+		},
 		{
 			name:               "no existing license: nothing to do",
 			cluster:            cluster,
@@ -193,18 +268,24 @@ func TestReconcileLicenses_reconcileInternal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := k8s.NewFakeClient(tt.k8sResources...)
+			builder := k8s.NewFakeClientBuilder(tt.k8sResources...)
+			if tt.interceptorFuncs != nil {
+				builder = builder.WithInterceptorFuncs(*tt.interceptorFuncs)
+			}
+			client := builder.Build()
+			recorder := toolsevents.NewFakeRecorder(10)
 			r := &ReconcileLicenses{
-				Client:  client,
-				checker: commonlicense.MockLicenseChecker{EnterpriseEnabled: true},
+				Client:   client,
+				checker:  commonlicense.MockLicenseChecker{EnterpriseEnabled: true, Err: tt.checkerErr},
+				recorder: recorder,
 			}
 			nsn := k8s.ExtractNamespacedName(tt.cluster)
-			res, err := r.reconcileInternal(context.Background(), reconcile.Request{NamespacedName: nsn}).Aggregate()
+			res, err := r.reconcileInternal(t.Context(), reconcile.Request{NamespacedName: nsn}).Aggregate()
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
-				return
+			} else {
+				require.NoError(t, err)
 			}
-			require.NoError(t, err)
 
 			if tt.wantRequeueAfter {
 				require.NotZero(t, res.RequeueAfter)
@@ -214,13 +295,22 @@ func TestReconcileLicenses_reconcileInternal(t *testing.T) {
 			licenseNsn := nsn
 			licenseNsn.Name = esv1.LicenseSecretName(licenseNsn.Name)
 			var license corev1.Secret
-			err = client.Get(context.Background(), licenseNsn, &license)
+			err = client.Get(t.Context(), licenseNsn, &license)
 			if !tt.wantClusterLicense {
 				require.True(t, apierrors.IsNotFound(err))
 			} else {
 				require.NoError(t, err)
 				require.NotEmpty(t, license.Data)
 			}
+
+			close(recorder.Events)
+			var invalidLicenseEvents int
+			for event := range recorder.Events {
+				if strings.HasPrefix(event, corev1.EventTypeWarning+" "+events.EventReasonInvalidLicense) {
+					invalidLicenseEvents++
+				}
+			}
+			require.Equal(t, tt.wantInvalidLicenseEvents, invalidLicenseEvents)
 		})
 	}
 }

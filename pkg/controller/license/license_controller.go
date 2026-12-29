@@ -7,14 +7,12 @@ package license
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
-	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	toolsevents "k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -203,23 +201,25 @@ type ReconcileLicenses struct {
 }
 
 // findLicense tries to find the best Elastic stack license available.
-func (r *ReconcileLicenses) findLicense(ctx context.Context, c k8s.Client, checker license.Checker, minVersion *version.Version) (esclient.License, string, bool) {
-	licenseList, errs := license.EnterpriseLicensesOrErrors(c)
-	if len(errs) > 0 {
-		ulog.FromContext(ctx).Error(utilerrors.NewAggregate(errs), "Ignoring invalid license objects")
-		recordInvalidLicenseEvents(errs, r.recorder)
+// It returns an error instead of reporting no license if the license secrets cannot be listed, or if no license matches
+// and a license could not be checked.
+func (r *ReconcileLicenses) findLicense(ctx context.Context, c k8s.Client, checker license.Checker, minVersion *version.Version) (esclient.License, string, bool, error) {
+	licenseList, invalid, err := license.EnterpriseLicenses(ctx, c)
+	if err != nil {
+		return esclient.License{}, "", false, err
 	}
+	reportInvalidLicenses(ctx, invalid, r.recorder)
 	valid := func(l license.EnterpriseLicense) (bool, error) {
 		return checker.Valid(ctx, l)
 	}
 	return license.BestMatch(ctx, minVersion, licenseList, valid)
 }
 
-func recordInvalidLicenseEvents(errs []error, recorder toolsevents.EventRecorder) {
-	for _, err := range errs {
-		if licenseErr, ok := errors.AsType[*license.Error](err); ok {
-			k8s.EmitEvent(recorder, licenseErr.Source, corev1.EventTypeWarning, events.EventReasonInvalidLicense, events.EventActionLicenseCheck, err.Error())
-		}
+// reportInvalidLicenses logs and emits a warning event for each license secret that could not be parsed.
+func reportInvalidLicenses(ctx context.Context, invalid []license.InvalidLicense, recorder toolsevents.EventRecorder) {
+	for _, invalidLicense := range invalid {
+		ulog.FromContext(ctx).Error(invalidLicense.Reason, "Ignoring invalid license object")
+		k8s.EmitEvent(recorder, invalidLicense.Secret, corev1.EventTypeWarning, events.EventReasonInvalidLicense, events.EventActionLicenseCheck, invalidLicense.Reason.Error())
 	}
 }
 
@@ -266,7 +266,10 @@ func (r *ReconcileLicenses) reconcileClusterLicense(ctx context.Context, cluster
 	if err != nil {
 		return noResult, true, err
 	}
-	matchingSpec, parent, found := r.findLicense(ctx, r, r.checker, minVersion)
+	matchingSpec, parent, found, err := r.findLicense(ctx, r, r.checker, minVersion)
+	if err != nil {
+		return noResult, false, err
+	}
 	if !found {
 		// no matching license found, delete cluster level license if it exists to revert to basic
 		clusterLicenseNSN := types.NamespacedName{Namespace: cluster.Namespace, Name: esv1.LicenseSecretName(cluster.Name)}

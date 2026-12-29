@@ -6,6 +6,7 @@ package license
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"time"
 
@@ -21,15 +22,16 @@ type licenseWithTimeLeft struct {
 }
 
 // BestMatch tries to find the best matching license given a list of enterprise licenses based on the
-// the minimal Elasticsearch version in the cluster, the desired license type and the remaining validity
+// minimal Elasticsearch version in the cluster, the desired license type and the remaining validity
 // period of the license.
 // Returns the license, parent license UID, a bool indicating a match was found and an optional error.
+// The error is only set if no license matches and the validity of at least one license could not be checked.
 func BestMatch(
 	ctx context.Context,
 	minVersion *version.Version,
 	licenses []EnterpriseLicense,
 	filter func(EnterpriseLicense) (bool, error),
-) (client.License, string, bool) {
+) (client.License, string, bool, error) {
 	return bestMatchAt(ctx, time.Now(), minVersion, licenses, filter)
 }
 
@@ -39,17 +41,25 @@ func bestMatchAt(
 	minVersion *version.Version,
 	licenses []EnterpriseLicense,
 	filter func(EnterpriseLicense) (bool, error),
-) (client.License, string, bool) {
+) (client.License, string, bool, error) {
 	var license client.License
 	var parentMeta string
 	if len(licenses) == 0 {
 		// no license at all
-		return license, parentMeta, false
+		return license, parentMeta, false, nil
 	}
-	valid := filterValid(ctx, now, minVersion, licenses, filter)
+	log := ulog.FromContext(ctx)
+	valid, filterErrs := filterValid(ctx, now, minVersion, licenses, filter)
 	if len(valid) == 0 {
-		ulog.FromContext(ctx).Info("No matching license found", "num_licenses", len(licenses))
-		return license, parentMeta, false
+		if len(filterErrs) > 0 {
+			// a license that could not be checked may be the matching one
+			return license, parentMeta, false, errors.Join(filterErrs...)
+		}
+		log.Info("No matching license found", "num_licenses", len(licenses))
+		return license, parentMeta, false, nil
+	}
+	for _, filterErr := range filterErrs {
+		log.V(1).Info("Ignoring license whose validity could not be checked", "error", filterErr.Error())
 	}
 	sort.Slice(valid, func(i, j int) bool {
 		t1, t2 := client.ElasticsearchLicenseTypeOrder[client.ElasticsearchLicenseType(valid[i].license.Type)],
@@ -61,12 +71,15 @@ func bestMatchAt(
 		return valid[i].remaining < valid[j].remaining
 	})
 	best := valid[len(valid)-1]
-	return best.license, best.parentUID, true
+	return best.license, best.parentUID, true, nil
 }
 
-func filterValid(ctx context.Context, now time.Time, minVersion *version.Version, licenses []EnterpriseLicense, filter func(EnterpriseLicense) (bool, error)) []licenseWithTimeLeft {
+// filterValid returns the valid cluster licenses supported by the given version, and the errors of the licenses whose
+// validity could not be checked.
+func filterValid(ctx context.Context, now time.Time, minVersion *version.Version, licenses []EnterpriseLicense, filter func(EnterpriseLicense) (bool, error)) ([]licenseWithTimeLeft, []error) {
 	log := ulog.FromContext(ctx)
 	filtered := make([]licenseWithTimeLeft, 0)
+	var filterErrs []error
 	for _, el := range licenses {
 		if !el.IsValid(now) {
 			log.V(1).Info("Discarding invalid Enterprise license (validity period)", "eck_license", el.License.UID)
@@ -75,7 +88,7 @@ func filterValid(ctx context.Context, now time.Time, minVersion *version.Version
 
 		ok, err := filter(el)
 		if err != nil {
-			log.Error(err, "while checking license validity")
+			filterErrs = append(filterErrs, err)
 			continue
 		}
 		if !ok {
@@ -106,5 +119,5 @@ func filterValid(ctx context.Context, now time.Time, minVersion *version.Version
 			}
 		}
 	}
-	return filtered
+	return filtered, filterErrs
 }

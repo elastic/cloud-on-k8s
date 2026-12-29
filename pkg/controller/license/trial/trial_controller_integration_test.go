@@ -45,12 +45,13 @@ func TestReconcile(t *testing.T) {
 	require.NoError(t, test.EnsureNamespace(c, operatorNs))
 
 	// Create trial initialisation is controlled via config
-	require.NoError(t, license.CreateTrialLicense(context.Background(), c, testLicenseNSN))
+	require.NoError(t, license.CreateTrialLicense(t.Context(), c, testLicenseNSN))
 	checker := license.NewLicenseChecker(c, operatorNs)
 	// test trial initialisation on create
 	validateTrialStatus(t, checker, true)
-	licenses, err := license.EnterpriseLicenses(c)
+	licenses, invalid, err := license.EnterpriseLicenses(t.Context(), c)
 	require.NoError(t, err)
+	require.Empty(t, invalid)
 	require.Equal(t, 1, len(licenses))
 	trialLicense := licenses[0]
 	require.True(t, trialLicense.IsTrial())
@@ -65,12 +66,12 @@ func TestReconcile(t *testing.T) {
 	}
 	// retry in case of edit conflict with reconciliation loop
 	test.RetryUntilSuccess(t, func() error {
-		require.NoError(t, c.Get(context.Background(), trialStatusKey, &trialStatus))
+		require.NoError(t, c.Get(t.Context(), trialStatusKey, &trialStatus))
 		trialStatus.Data[license.TrialPubkeyKey] = []byte("foobar")
-		return c.Update(context.Background(), &trialStatus)
+		return c.Update(t.Context(), &trialStatus)
 	})
 	test.RetryUntilSuccess(t, func() error {
-		require.NoError(t, c.Get(context.Background(), trialStatusKey, &trialStatus))
+		require.NoError(t, c.Get(t.Context(), trialStatusKey, &trialStatus))
 		if bytes.Equal(trialStatus.Data[license.TrialPubkeyKey], []byte("foobar")) {
 			return errors.New("Manipulated secret has not been corrected")
 		}
@@ -78,9 +79,9 @@ func TestReconcile(t *testing.T) {
 	})
 
 	// Delete the trial license
-	require.NoError(t, deleteTrial(c))
+	require.NoError(t, deleteTrial(t.Context(), c))
 	// recreate it with modified validity + 1 year
-	require.NoError(t, license.CreateTrialLicense(context.Background(), c, testLicenseNSN))
+	require.NoError(t, license.CreateTrialLicense(t.Context(), c, testLicenseNSN))
 	// expect an invalid license
 	validateTrialStatus(t, checker, false)
 	// ClusterLicense should be GC'ed but can't be tested here
@@ -89,7 +90,7 @@ func TestReconcile(t *testing.T) {
 func validateTrialStatus(t *testing.T, checker license.Checker, expected bool) {
 	// test trial initialisation on create
 	test.RetryUntilSuccess(t, func() error {
-		trialEnabled, err := checker.EnterpriseFeaturesEnabled(context.Background())
+		trialEnabled, err := checker.EnterpriseFeaturesEnabled(t.Context())
 		if err != nil {
 			return err
 		}
@@ -107,10 +108,10 @@ func validateTrialDuration(t *testing.T, license license.EnterpriseLicense, now 
 	assert.True(t, endDelta <= precision, "end date should be within %v, but was %v", precision, endDelta)
 }
 
-func deleteTrial(c k8s.Client) error {
+func deleteTrial(ctx context.Context, c k8s.Client) error {
 	var trialLicense corev1.Secret
-	if err := c.Get(context.Background(), testLicenseNSN, &trialLicense); err != nil {
+	if err := c.Get(ctx, testLicenseNSN, &trialLicense); err != nil {
 		return err
 	}
-	return c.Delete(context.Background(), &trialLicense)
+	return c.Delete(ctx, &trialLicense)
 }

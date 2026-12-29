@@ -7,64 +7,54 @@ package license
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	pkgerrors "github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/maps"
 )
 
-// Error is a custom error type that captures the resource that contained an erroneous license file for use in Kubernetes events.
-type Error struct {
-	Source runtime.Object
-	Err    error
+// InvalidLicense is a license secret whose content could not be parsed into an Enterprise license.
+type InvalidLicense struct {
+	// Secret is the license secret that could not be parsed.
+	Secret *corev1.Secret
+	// Reason explains why the license could not be parsed.
+	Reason error
 }
 
-func (e *Error) Error() string {
-	return e.Err.Error()
-}
-
-func NewError(src runtime.Object, err error) error {
-	return &Error{Source: src, Err: err}
-}
-
-// EnterpriseLicensesOrErrors lists all Enterprise licenses and all errors encountered during retrieval.
-func EnterpriseLicensesOrErrors(c k8s.Client) ([]EnterpriseLicense, []error) {
+// EnterpriseLicenses lists all Enterprise licenses. It returns the licenses that could be parsed and the license secrets
+// that could not. The error is only set if the license secrets could not be listed.
+func EnterpriseLicenses(ctx context.Context, c k8s.Client) ([]EnterpriseLicense, []InvalidLicense, error) {
 	licenseList := corev1.SecretList{}
 	matchingLabels := NewLicenseByScopeSelector(LicenseScopeOperator)
-	err := c.List(context.Background(), &licenseList, matchingLabels)
-	if err != nil {
-		return nil, []error{err}
+	if err := c.List(ctx, &licenseList, matchingLabels); err != nil {
+		return nil, nil, err
 	}
-	var licenses []EnterpriseLicense
-	var errors []error
-	for _, license := range licenseList.Items {
-		ls := license
-		parsed, err := ParseEnterpriseLicense(ls.Data)
+	var valid []EnterpriseLicense
+	var invalid []InvalidLicense
+	for i := range licenseList.Items {
+		secret := &licenseList.Items[i]
+		parsed, err := ParseEnterpriseLicense(secret.Data)
 		if err != nil {
-			errors = append(errors, NewError(&ls, pkgerrors.Wrapf(err, "while parsing license in %v", k8s.ExtractNamespacedName(&ls))))
-		} else {
-			licenses = append(licenses, parsed)
+			invalid = append(invalid, InvalidLicense{
+				Secret: secret,
+				Reason: fmt.Errorf("while parsing license in %v: %w", k8s.ExtractNamespacedName(secret), err),
+			})
+			continue
 		}
+		valid = append(valid, parsed)
 	}
-	return licenses, errors
-}
-
-// EnterpriseLicenses lists all Enterprise licenses or an aggregate error
-func EnterpriseLicenses(c k8s.Client) ([]EnterpriseLicense, error) {
-	licenses, errors := EnterpriseLicensesOrErrors(c)
-	return licenses, utilerrors.NewAggregate(errors)
+	return valid, invalid, nil
 }
 
 // TrialLicense returns the trial license, its containing secret or an error
-func TrialLicense(c k8s.Client, nsn types.NamespacedName) (corev1.Secret, EnterpriseLicense, error) {
+func TrialLicense(ctx context.Context, c k8s.Client, nsn types.NamespacedName) (corev1.Secret, EnterpriseLicense, error) {
 	var secret corev1.Secret
-	err := c.Get(context.Background(), nsn, &secret)
+	err := c.Get(ctx, nsn, &secret)
 	if err != nil {
 		return corev1.Secret{}, EnterpriseLicense{}, err
 	}

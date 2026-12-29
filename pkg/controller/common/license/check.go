@@ -6,11 +6,11 @@ package license
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 
-	"github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -46,13 +46,13 @@ func NewLicenseChecker(client k8s.Client, operatorNamespace string) Checker {
 	}
 }
 
-func (lc *checker) publicKeyFor(l EnterpriseLicense) ([]byte, error) {
+func (lc *checker) publicKeyFor(ctx context.Context, l EnterpriseLicense) ([]byte, error) {
 	if !l.IsECKManagedTrial() {
 		return lc.publicKey, nil
 	}
 
 	var signatureSec corev1.Secret
-	err := lc.k8sClient.Get(context.Background(), types.NamespacedName{
+	err := lc.k8sClient.Get(ctx, types.NamespacedName{
 		Namespace: lc.operatorNamespace,
 		Name:      TrialStatusSecretKey,
 	}, &signatureSec)
@@ -62,9 +62,9 @@ func (lc *checker) publicKeyFor(l EnterpriseLicense) ([]byte, error) {
 
 // CurrentEnterpriseLicense returns the currently valid Enterprise license if installed.
 func (lc *checker) CurrentEnterpriseLicense(ctx context.Context) (*EnterpriseLicense, error) {
-	licenses, err := EnterpriseLicenses(lc.k8sClient)
+	licenses, invalid, err := EnterpriseLicenses(ctx, lc.k8sClient)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to list enterprise licenses")
+		return nil, fmt.Errorf("failed to list enterprise licenses: %w", err)
 	}
 
 	sort.Slice(licenses, func(i, j int) bool {
@@ -77,16 +77,36 @@ func (lc *checker) CurrentEnterpriseLicense(ctx context.Context) (*EnterpriseLic
 	})
 
 	// pick the first valid Enterprise license in the sorted slice
+	var current *EnterpriseLicense
+	var validationErrs []error
 	for _, l := range licenses {
 		valid, err := lc.Valid(ctx, l)
 		if err != nil {
-			return nil, err
+			validationErrs = append(validationErrs, err)
+			continue
 		}
 		if valid {
-			return &l, nil
+			current = &l
+			break
 		}
 	}
-	return nil, nil
+
+	log := ulog.FromContext(ctx)
+	if current != nil {
+		// malformed or unverifiable licenses do not prevent a valid license from being used
+		for _, invalidLicense := range invalid {
+			log.V(1).Info("Ignoring invalid license object", "error", invalidLicense.Reason.Error())
+		}
+		for _, validationErr := range validationErrs {
+			log.V(1).Info("Ignoring license that could not be validated", "error", validationErr.Error())
+		}
+		return current, nil
+	}
+	// without a valid license, log malformed license secrets at error level
+	for _, invalidLicense := range invalid {
+		log.Error(invalidLicense.Reason, "Ignoring invalid license object")
+	}
+	return nil, errors.Join(validationErrs...)
 }
 
 // EnterpriseFeaturesEnabled returns true if a valid enterprise license is installed.
@@ -100,9 +120,14 @@ func (lc *checker) EnterpriseFeaturesEnabled(ctx context.Context) (bool, error) 
 
 // Valid returns true if the given Enterprise license is valid or an error if any.
 func (lc *checker) Valid(ctx context.Context, l EnterpriseLicense) (bool, error) {
-	pk, err := lc.publicKeyFor(l)
+	// check the validity period first: an expired license is invalid whatever its signature, and this avoids
+	// reading the trial status secret for an expired ECK managed trial
+	if !l.IsValid(time.Now()) {
+		return false, nil
+	}
+	pk, err := lc.publicKeyFor(ctx, l)
 	if err != nil {
-		return false, errors.Wrap(err, "while loading signature secret")
+		return false, fmt.Errorf("while loading signature secret: %w", err)
 	}
 	if len(pk) == 0 {
 		ulog.FromContext(ctx).Info("This is an unlicensed development build of ECK. License management and Enterprise features are disabled")
