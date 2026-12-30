@@ -291,6 +291,13 @@ func Test_expectedPDB(t *testing.T) {
 	}
 }
 
+// Test_buildPDBSpec_stopped covers a cluster that has just been stopped: its last known health is still green.
+func Test_buildPDBSpec_stopped(t *testing.T) {
+	es := esv1.Elasticsearch{Status: esv1.ElasticsearchStatus{Health: esv1.ElasticsearchGreenHealth}}
+	spec := buildPDBSpec(es, es_sset.StatefulSetList{sset.TestSset{Replicas: 0, Master: true, Data: true}.Build()})
+	require.Equal(t, int32(0), spec.MinAvailable.IntVal)
+}
+
 func Test_allowedDisruptionsForSinglePDB(t *testing.T) {
 	type args struct {
 		es          esv1.Elasticsearch

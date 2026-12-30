@@ -176,8 +176,8 @@ func expectedPDB(es esv1.Elasticsearch, statefulSets sset.StatefulSetList, meta 
 func buildPDBSpec(es esv1.Elasticsearch, statefulSets sset.StatefulSetList) policyv1.PodDisruptionBudgetSpec {
 	// compute MinAvailable based on the maximum number of Pods we're supposed to have
 	nodeCount := statefulSets.ExpectedNodeCount()
-	// maybe allow some Pods to be disrupted
-	minAvailable := nodeCount - allowedDisruptionsForSinglePDB(es, statefulSets)
+	// maybe allow some Pods to be disrupted, there may be none at all if the cluster is stopped
+	minAvailable := max(0, nodeCount-allowedDisruptionsForSinglePDB(es, statefulSets))
 
 	minAvailableIntStr := intstr.IntOrString{Type: intstr.Int, IntVal: minAvailable}
 
