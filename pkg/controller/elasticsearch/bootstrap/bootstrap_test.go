@@ -73,6 +73,19 @@ func TestReconcileClusterUUID1(t *testing.T) {
 			wantAnnotation: "",
 		},
 		{
+			name: "es not reachable because it is stopped, nothing to wait for",
+			args: args{
+				cluster: func() *esv1.Elasticsearch {
+					es := notBootstrappedES()
+					es.Spec.Stopped = true
+					return es
+				}(),
+				esReachable: false,
+			},
+			wantRequeue:    false,
+			wantAnnotation: "",
+		},
+		{
 			name: "returned uuid is empty, should requeue",
 			args: args{
 				cluster:     notBootstrappedES(),

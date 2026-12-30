@@ -16,6 +16,7 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/hints"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/label"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/sset"
 	ulog "github.com/elastic/cloud-on-k8s/v3/pkg/utils/log"
 )
 
@@ -105,8 +106,8 @@ func (s *State) UpdateWithPhase(
 	phase esv1.ElasticsearchOrchestrationPhase,
 ) *State {
 	switch {
-	// do not overwrite the Invalid marker
-	case s.status.Phase == esv1.ElasticsearchResourceInvalid:
+	// do not overwrite the Invalid and Stopped markers
+	case s.status.Phase == esv1.ElasticsearchResourceInvalid, s.status.Phase == esv1.ElasticsearchStoppedPhase:
 		return s
 	// do not overwrite non-ready phases like MigratingData
 	case s.status.Phase != "" && phase == esv1.ElasticsearchApplyingChangesPhase:
@@ -123,13 +124,31 @@ func (s *State) UpdateAvailableNodes(
 	return s
 }
 
+// hasStoppedNodes returns true if some nodes do not run, and the cluster has to be stopped, is stopped, or is being started. The
+// last version has to be kept meanwhile: the volumes may still have the data of a former version, whereas the StatefulSets and
+// the new Pods already have the version the nodes were being upgraded to. The annotation is removed once the start is complete,
+// that is all the primary shards are active. The version is determined as for any other cluster from then on.
+func hasStoppedNodes(es esv1.Elasticsearch, resourcesState ResourcesState) bool {
+	stopped, nodes := es.Spec.Stopped, 0
+	for _, statefulSet := range resourcesState.StatefulSets {
+		replicas, err := sset.ReplicasToStart(statefulSet)
+		if err != nil {
+			return true
+		}
+		_, recorded := statefulSet.Annotations[sset.ReplicasBeforeStopAnnotation]
+		stopped = stopped || recorded
+		nodes += int(replicas)
+	}
+	return stopped && len(AvailableElasticsearchNodes(resourcesState.CurrentPods)) < nodes
+}
+
 func (s *State) UpdateMinRunningVersion(
 	ctx context.Context,
 	resourcesState ResourcesState,
 ) *State {
 	lowestVersion, err := s.fetchMinRunningVersion(ctx, resourcesState)
 	// error already handled in fetchMinRunningVersion, move on with the status update
-	if err == nil && lowestVersion != nil {
+	if err == nil && lowestVersion != nil && !hasStoppedNodes(s.cluster, resourcesState) {
 		s.status.Version = lowestVersion.String()
 	}
 	// Update the related condition.

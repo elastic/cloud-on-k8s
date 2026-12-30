@@ -51,6 +51,14 @@ func (m *Manager) ObservedStateResolver(
 	esClientProvider func(client.Client) client.Client,
 	isServiceReady bool,
 ) func() esv1.ElasticsearchHealth {
+	if cluster.Spec.Stopped && !isServiceReady {
+		// no node runs until the cluster is started again
+		name := k8s.ExtractNamespacedName(&cluster)
+		if _, exists := m.getObserver(name); exists {
+			m.StopObserving(name)
+		}
+		return func() esv1.ElasticsearchHealth { return esv1.ElasticsearchUnknownHealth }
+	}
 	observer := m.Observe(ctx, cluster, esClientProvider, isServiceReady)
 	return func() esv1.ElasticsearchHealth {
 		return observer.LastHealth()

@@ -18,6 +18,7 @@ import (
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/events"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/label"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/sset"
 )
 
 func TestNodesAvailable(t *testing.T) {
@@ -357,6 +358,21 @@ func TestState_UpdateMinRunningVersion(t *testing.T) {
 	podWithVersion := func(value string) corev1.Pod {
 		return corev1.Pod{Labels: map[string]string{label.VersionLabelName: value}}
 	}
+	upgradedSset := ssetWithVersion("7.7.1")
+	upgradedSset.Spec.Replicas = new(int32(1))
+	stoppedSset := func(replicas int32) appsv1.StatefulSet { // with 1 node before the stop
+		statefulSet := ssetWithVersion("7.7.1")
+		statefulSet.Annotations = map[string]string{sset.ReplicasBeforeStopAnnotation: "1"}
+		statefulSet.Spec.Replicas = new(replicas)
+		return statefulSet
+	}
+	readyPodWithVersion := func(value string) corev1.Pod {
+		pod := podWithVersion(value)
+		pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.ContainersReady, Status: corev1.ConditionTrue}, {Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+		return pod
+	}
+	upgrading := commonv1.Condition{Type: esv1.RunningDesiredVersion, Status: corev1.ConditionFalse, Message: "Upgrading from 7.7.0 to 7.7.1"}
+	upgraded := commonv1.Condition{Type: esv1.RunningDesiredVersion, Status: corev1.ConditionTrue, Message: "All nodes are running version 7.7.1"}
 	type want struct {
 		ver       string             // expected version to be set in the status
 		condition commonv1.Condition // expected esv1.RunningDesiredVersion condition
@@ -414,6 +430,116 @@ func TestState_UpdateMinRunningVersion(t *testing.T) {
 					Message: "Upgrading from 7.7.0 to 7.7.1",
 				},
 			},
+		},
+		{
+			name: "stopped before the nodes were upgraded, although their StatefulSet had been updated",
+			es: esv1.Elasticsearch{
+				Spec:   esv1.ElasticsearchSpec{Version: "7.7.1", Stopped: true},
+				Status: esv1.ElasticsearchStatus{Version: "7.7.0"},
+			},
+			resourcesState: ResourcesState{StatefulSets: []appsv1.StatefulSet{stoppedSset(0)}},
+			want: want{
+				ver: "7.7.0",
+				condition: commonv1.Condition{
+					Type:    esv1.RunningDesiredVersion,
+					Status:  corev1.ConditionFalse,
+					Message: "Upgrading from 7.7.0 to 7.7.1",
+				},
+			},
+		},
+		{
+			name: "to be stopped, but the nodes still run and have been upgraded",
+			es: esv1.Elasticsearch{
+				Spec:   esv1.ElasticsearchSpec{Version: "7.7.1", Stopped: true},
+				Status: esv1.ElasticsearchStatus{Version: "7.7.0"},
+			},
+			resourcesState: ResourcesState{
+				AllPods:      []corev1.Pod{readyPodWithVersion("7.7.1")},
+				CurrentPods:  []corev1.Pod{readyPodWithVersion("7.7.1")},
+				StatefulSets: []appsv1.StatefulSet{upgradedSset},
+			},
+			want: want{
+				ver: "7.7.1",
+				condition: commonv1.Condition{
+					Type:    esv1.RunningDesiredVersion,
+					Status:  corev1.ConditionTrue,
+					Message: "All nodes are running version 7.7.1",
+				},
+			},
+		},
+		{
+			name: "no stop: a node counts as upgraded, although it has not been created again yet",
+			es: esv1.Elasticsearch{
+				Spec:   esv1.ElasticsearchSpec{Version: "7.7.1"},
+				Status: esv1.ElasticsearchStatus{Version: "7.7.0"},
+			},
+			resourcesState: ResourcesState{
+				AllPods:      []corev1.Pod{readyPodWithVersion("7.7.1")},
+				CurrentPods:  []corev1.Pod{readyPodWithVersion("7.7.1")},
+				StatefulSets: []appsv1.StatefulSet{upgradedSset, upgradedSset},
+			},
+			want: want{ver: "7.7.1", condition: upgraded},
+		},
+		{
+			name: "to be stopped, and the last node to upgrade has not been created again yet",
+			es: esv1.Elasticsearch{
+				Spec:   esv1.ElasticsearchSpec{Version: "7.7.1", Stopped: true},
+				Status: esv1.ElasticsearchStatus{Version: "7.7.0"},
+			},
+			resourcesState: ResourcesState{
+				AllPods:      []corev1.Pod{readyPodWithVersion("7.7.1")},
+				CurrentPods:  []corev1.Pod{readyPodWithVersion("7.7.1")},
+				StatefulSets: []appsv1.StatefulSet{upgradedSset, upgradedSset},
+			},
+			want: want{ver: "7.7.0", condition: upgrading},
+		},
+		{
+			name: "stopped before the nodes were upgraded, the start is requested but orchestration is paused",
+			es: esv1.Elasticsearch{
+				Spec:   esv1.ElasticsearchSpec{Version: "7.7.1"},
+				Status: esv1.ElasticsearchStatus{Version: "7.7.0"},
+			},
+			resourcesState: ResourcesState{StatefulSets: []appsv1.StatefulSet{stoppedSset(0)}},
+			want:           want{ver: "7.7.0", condition: upgrading},
+		},
+		{
+			name: "stopped before the nodes were upgraded, some of the StatefulSets are not scaled down yet",
+			es: esv1.Elasticsearch{
+				Spec:   esv1.ElasticsearchSpec{Version: "7.7.1", Stopped: true},
+				Status: esv1.ElasticsearchStatus{Version: "7.7.0"},
+			},
+			resourcesState: ResourcesState{
+				AllPods:      []corev1.Pod{readyPodWithVersion("7.7.1")},
+				CurrentPods:  []corev1.Pod{readyPodWithVersion("7.7.1")},
+				StatefulSets: []appsv1.StatefulSet{stoppedSset(0), upgradedSset},
+			},
+			want: want{ver: "7.7.0", condition: upgrading},
+		},
+		{
+			name: "stopped before the nodes were upgraded, their new Pods are not ready yet",
+			es: esv1.Elasticsearch{
+				Spec:   esv1.ElasticsearchSpec{Version: "7.7.1"},
+				Status: esv1.ElasticsearchStatus{Version: "7.7.0"},
+			},
+			resourcesState: ResourcesState{
+				AllPods:      []corev1.Pod{podWithVersion("7.7.1")},
+				CurrentPods:  []corev1.Pod{podWithVersion("7.7.1")},
+				StatefulSets: []appsv1.StatefulSet{stoppedSset(1)},
+			},
+			want: want{ver: "7.7.0", condition: upgrading},
+		},
+		{
+			name: "stopped before the nodes were upgraded, all of them run the new version after the start",
+			es: esv1.Elasticsearch{
+				Spec:   esv1.ElasticsearchSpec{Version: "7.7.1"},
+				Status: esv1.ElasticsearchStatus{Version: "7.7.0"},
+			},
+			resourcesState: ResourcesState{
+				AllPods:      []corev1.Pod{readyPodWithVersion("7.7.1")},
+				CurrentPods:  []corev1.Pod{readyPodWithVersion("7.7.1")},
+				StatefulSets: []appsv1.StatefulSet{stoppedSset(1)},
+			},
+			want: want{ver: "7.7.1", condition: upgraded},
 		},
 		{
 			name: "invalid version in the labels",
@@ -494,6 +620,14 @@ func TestState_UpdateWithPhase(t *testing.T) {
 			},
 			phase: esv1.ElasticsearchReadyPhase,
 			want:  esv1.ElasticsearchResourceInvalid,
+		},
+		{
+			name: "Stopped phase is sticky",
+			status: esv1.ElasticsearchStatus{
+				Phase: esv1.ElasticsearchStoppedPhase,
+			},
+			phase: esv1.ElasticsearchReadyPhase,
+			want:  esv1.ElasticsearchStoppedPhase,
 		},
 		{
 			name: "ApplyingChanges must not override non-ready phases",
