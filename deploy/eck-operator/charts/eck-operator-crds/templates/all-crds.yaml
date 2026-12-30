@@ -6456,6 +6456,13 @@ spec:
                   ServiceAccountName is used to check access from the current resource to a resource (for ex. a remote Elasticsearch cluster) in a different namespace.
                   Can only be used if ECK is enforcing RBAC on references.
                 type: string
+              stopped:
+                description: |-
+                  Stopped stops the cluster if set to true: all the Elasticsearch Pods are removed, whereas the PersistentVolumeClaims,
+                  the Secrets and the certificates are kept. The phase in the status is Stopped once the last Pod is gone.
+                  Set it to false to start the cluster again. Changes made to the NodeSets in the meantime are applied after the start.
+                  A cluster cannot be stopped if any of its master or data nodes does not store its data in a PersistentVolumeClaim.
+                type: boolean
               transport:
                 description: Transport holds transport layer settings for Elasticsearch.
                 properties:
