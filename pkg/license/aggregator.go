@@ -77,6 +77,9 @@ func (a aggregator) aggregateElasticsearchMemory(ctx context.Context) (managedMe
 
 	var total resource.Quantity
 	for _, es := range esList.Items {
+		if es.Status.Phase == esv1.ElasticsearchStoppedPhase {
+			continue // no Pod is running
+		}
 		for _, nodeSet := range es.Spec.NodeSets {
 			mem, err := containerMemLimits(
 				containersWithResourceOverrides(

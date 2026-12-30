@@ -24,6 +24,7 @@ import (
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/certificates"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/license"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/watches"
 	esclient "github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/client"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/remotecluster/keystore"
@@ -632,6 +633,34 @@ func TestRemoteCluster_Reconcile(t *testing.T) {
 					},
 				},
 			},
+		},
+		{
+			name: "With API Keys: the cluster cannot be reached yet, retry later",
+			fields: fields{
+				clusters: []client.Object{
+					&esv1.Elasticsearch{Namespace: "ns1", Name: "es1", Status: esv1.ElasticsearchStatus{Version: "8.15.0"}},
+				},
+				accessReviewer: &fakeAccessReviewer{allowed: true},
+				licenseChecker: license.MockLicenseChecker{EnterpriseEnabled: true},
+			},
+			args: args{request: reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "ns1", Name: "es1"}}},
+			want: reconcile.Result{RequeueAfter: reconciler.DefaultRequeue},
+		},
+		{
+			name: "With API Keys: the cluster is stopped, nothing to do until it is started",
+			fields: fields{
+				clusters: []client.Object{
+					&esv1.Elasticsearch{
+						Namespace: "ns1", Name: "es1",
+						Spec:   esv1.ElasticsearchSpec{Stopped: true},
+						Status: esv1.ElasticsearchStatus{Version: "8.15.0", Phase: esv1.ElasticsearchStoppedPhase},
+					},
+				},
+				accessReviewer: &fakeAccessReviewer{allowed: true},
+				licenseChecker: license.MockLicenseChecker{EnterpriseEnabled: true},
+			},
+			args: args{request: reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "ns1", Name: "es1"}}},
+			want: reconcile.Result{},
 		},
 		{
 			name: "Deleted remote cluster",

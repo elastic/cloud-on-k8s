@@ -178,6 +178,10 @@ func doReconcile(
 	if err != nil {
 		return reconcile.Result{}, err
 	}
+	if remoteServerSupportsClusterAPIKeys.IsTrue() && remoteServer.Status.Phase == esv1.ElasticsearchStoppedPhase {
+		// The ES API is not available, but there is no need to retry: this cluster is reconciled again once it is started.
+		return reconcile.Result{}, nil
+	}
 	results := &reconciler.Results{}
 	if remoteServerSupportsClusterAPIKeys.IsTrue() {
 		// Check if the ES API is available. We need it to create, update and invalidate

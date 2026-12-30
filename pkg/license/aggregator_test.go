@@ -176,6 +176,24 @@ func TestAggregator(t *testing.T) {
 			wantTotal: 35.0,
 		},
 		{
+			name: "elasticsearch stopped",
+			objects: []client.Object{
+				&esv1.Elasticsearch{
+					Name: "stopped", Namespace: "default",
+					Spec:   esv1.ElasticsearchSpec{Stopped: true, NodeSets: []esv1.NodeSet{{Name: "default", Count: 3}}},
+					Status: esv1.ElasticsearchStatus{Phase: esv1.ElasticsearchStoppedPhase},
+				},
+				// still running
+				&esv1.Elasticsearch{
+					Name: "stopping", Namespace: "default",
+					Spec:   esv1.ElasticsearchSpec{Stopped: true, NodeSets: []esv1.NodeSet{{Name: "default", Count: 1}}},
+					Status: esv1.ElasticsearchStatus{Phase: esv1.ElasticsearchApplyingChangesPhase},
+				},
+			},
+			wantUsage: map[string]float64{elasticsearchKey: 2.0}, // 1x2Gi (default)
+			wantTotal: 2.0,
+		},
+		{
 			name: "kibana single pool replicas from the spec",
 			objects: []client.Object{
 				// the spec count is authoritative for the single pool, a drift of the live deployment is ignored

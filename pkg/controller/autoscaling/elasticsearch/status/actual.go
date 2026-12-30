@@ -17,6 +17,7 @@ import (
 
 	"github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1alpha1"
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
+	es_sset "github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/sset"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
@@ -100,9 +101,14 @@ func nodeSetsResourcesResourcesFromStatefulSets(
 		}
 
 		found = true
+		// the nodes also count if the cluster is stopped
+		nodeCount, err := es_sset.ReplicasToStart(statefulSet)
+		if err != nil {
+			return nil, err
+		}
 		nodeSetsResources.NodeSetNodeCount = append(nodeSetsResources.NodeSetNodeCount, v1alpha1.NodeSetNodeCount{
 			Name:      nodeSetName,
-			NodeCount: getStatefulSetReplicas(statefulSet),
+			NodeCount: nodeCount,
 		})
 
 		// Get data volume volume size
@@ -153,13 +159,6 @@ func getElasticsearchDataVolumeQuantity(statefulSet appsv1.StatefulSet) (*resour
 		}
 	}
 	return nil, nil
-}
-
-func getStatefulSetReplicas(sset appsv1.StatefulSet) int32 {
-	if sset.Spec.Replicas != nil {
-		return *sset.Spec.Replicas
-	}
-	return 0
 }
 
 func getContainer(containerName string, containers []corev1.Container) *corev1.Container {
