@@ -54,6 +54,7 @@ const (
 	autoscalingAnnotationUnsupportedErrMsg   = "autoscaling annotation is no longer supported"
 	inconsistentFIPSModeWarningMsg           = "xpack.security.fips_mode.enabled is not consistent across all NodeSets; FIPS mode should be uniform across the cluster"
 	fipsManagedKeystoreUnsupportedWarningMsg = "FIPS mode is enabled in NodeSet configuration but Elasticsearch version is below 9.4.0; the operator cannot manage the keystore password automatically."
+	stoppedDataNotPersistentMsg              = "the cluster cannot be stopped: the master or data nodes of NodeSet %q do not store their data in a PersistentVolumeClaim, or its location depends on a variable: the data could be lost"
 	restartTriggerRemovedWarningMsg          = "Removing the restart-trigger annotation does not cancel an in-progress rolling restart; pods not yet restarted will still be restarted with the previous trigger value."
 	restartTriggerUnchangedWarningMsg        = "Restart-trigger value unchanged; no new rolling restart will be triggered if pods already have this value."
 )
@@ -94,6 +95,7 @@ func validations(ctx context.Context, checker license.Checker, exposedNodeLabels
 		validSanIP,
 		validAutoscalingConfiguration,
 		validPVCNaming,
+		validStopped,
 		validMonitoring,
 		validAssociations,
 		supportsRemoteClusterUsingAPIKey,

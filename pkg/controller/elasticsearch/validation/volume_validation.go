@@ -7,6 +7,7 @@ package validation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -21,6 +22,8 @@ import (
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/autoscaling"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/defaults"
+	common "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/settings"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/version"
 	volumevalidations "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/volume/validations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
@@ -41,6 +44,44 @@ func validPVCNaming(proposed esv1.Elasticsearch) field.ErrorList {
 				m.Name,
 				pvcNotMountedStatefulErrMsg,
 			))
+		}
+	}
+	return errs
+}
+
+// validStopped rejects stopping a cluster if some of its data is not in a PersistentVolumeClaim: it would be lost with the Pods.
+func validStopped(proposed esv1.Elasticsearch) field.ErrorList {
+	if !proposed.Spec.Stopped {
+		return nil
+	}
+	v, err := version.Parse(proposed.Spec.Version)
+	if err != nil {
+		return nil // already reported by the other validations, same for an invalid config below
+	}
+	var errs field.ErrorList
+	for _, ns := range proposed.Spec.NodeSets {
+		if ns.Count == 0 {
+			continue // the nodes that still have to be removed are checked by the driver
+		}
+		cfg := esv1.ElasticsearchSettings{}
+		if err := esv1.UnpackConfig(ns.Config, v, &cfg); err != nil {
+			continue
+		}
+		// frozen nodes only hold a cache of the data stored in snapshots
+		if !slices.ContainsFunc([]esv1.NodeRole{
+			esv1.MasterRole, esv1.DataRole, esv1.DataContentRole, esv1.DataHotRole, esv1.DataWarmRole, esv1.DataColdRole,
+		}, cfg.Node.IsConfiguredWithRole) {
+			continue
+		}
+		var config *common.CanonicalConfig
+		if ns.Config != nil {
+			if config, err = common.NewCanonicalConfigFrom(ns.Config.Data); err != nil {
+				continue
+			}
+		}
+		claims := defaults.AppendDefaultPVCs(ns.VolumeClaimTemplates, ns.PodTemplate.Spec, volume.DefaultVolumeClaimTemplates...)
+		if !volume.IsDataPersistent(claims, ns.PodTemplate.Spec, config) {
+			errs = append(errs, field.Forbidden(field.NewPath("spec").Child("stopped"), fmt.Sprintf(stoppedDataNotPersistentMsg, ns.Name)))
 		}
 	}
 	return errs

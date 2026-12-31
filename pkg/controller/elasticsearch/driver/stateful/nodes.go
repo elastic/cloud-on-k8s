@@ -119,7 +119,11 @@ func (d *Driver) reconcileNodeSpecs(
 		meta:                 meta,
 		desiredLeaving:       desiredLeaving,
 	}
-	upscaleResults, err := HandleUpscaleAndSpecChanges(upscaleCtx, actualStatefulSets, expectedResources)
+	resourcesToApply, err := d.withoutDelayedChanges(expectedResources, actualStatefulSets)
+	if err != nil {
+		return results.WithError(err)
+	}
+	upscaleResults, err := HandleUpscaleAndSpecChanges(upscaleCtx, actualStatefulSets, resourcesToApply)
 	if err != nil {
 		reconcileState.AddEvent(corev1.EventTypeWarning, events.EventReconciliationError, events.EventActionUpscale, fmt.Sprintf("Failed to apply spec change: %v", err))
 		if _, ok := errors.AsType[*sset.PodTemplateError](err); ok {
@@ -137,6 +141,9 @@ func (d *Driver) reconcileNodeSpecs(
 	}
 	if reconcileState.HasPendingNonMasterSTSUpgrades() {
 		results.WithReconciliationState(shared.DefaultRequeue.WithReason("Non-master StatefulSets are still upgrading"))
+	}
+	if len(resourcesToApply) < len(expectedResources) {
+		results.WithReconciliationState(shared.DefaultRequeue.WithReason("Waiting for all the primary shards to be active before changing the master nodes"))
 	}
 	actualStatefulSets = upscaleResults.ActualStatefulSets
 
@@ -159,6 +166,12 @@ func (d *Driver) reconcileNodeSpecs(
 	}
 
 	if err := keystorepassword.MaybeGarbageCollectKeystorePasswordSecret(ctx, d.Client, d.ES, d.Version, resolvedConfig.PolicyConfig.ElasticsearchConfig); err != nil {
+		return results.WithError(err)
+	}
+
+	// To be checked before the shutdowns of the leaving nodes are retrieved: these are not reliable until then.
+	startCompleted, err := d.maybeCompleteStart(ctx, esReachable, esClient, actualStatefulSets)
+	if err != nil {
 		return results.WithError(err)
 	}
 
@@ -217,10 +230,14 @@ func (d *Driver) reconcileNodeSpecs(
 		leaving.nodeShutdown,
 	)
 
-	downscaleRes := HandleDownscale(downscaleCtx, expectedResources.StatefulSets(), actualStatefulSets, leaving)
-	results.WithResults(downscaleRes)
-	if downscaleRes.HasError() {
-		return results
+	if !startCompleted && desiredLeaving.Len() > 0 {
+		results.WithReconciliationState(shared.DefaultRequeue.WithReason("Waiting for all the primary shards to be active before removing nodes"))
+	} else {
+		downscaleRes := HandleDownscale(downscaleCtx, expectedResources.StatefulSets(), actualStatefulSets, leaving)
+		results.WithResults(downscaleRes)
+		if downscaleRes.HasError() {
+			return results
+		}
 	}
 
 	// Phase 3: handle rolling upgrades.

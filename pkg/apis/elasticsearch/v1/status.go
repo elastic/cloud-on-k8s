@@ -49,6 +49,8 @@ const (
 	ElasticsearchMigratingDataPhase ElasticsearchOrchestrationPhase = "MigratingData"
 	// ElasticsearchNodeShutdownStalledPhase Elasticsearch cannot make progress with a node shutdown during downscale or rolling upgrade.
 	ElasticsearchNodeShutdownStalledPhase ElasticsearchOrchestrationPhase = "Stalled"
+	// ElasticsearchStoppedPhase the cluster is stopped as requested in the spec, there is no Pod left.
+	ElasticsearchStoppedPhase ElasticsearchOrchestrationPhase = "Stopped"
 	// ElasticsearchResourceInvalid is marking a resource as invalid, should never happen if admission control is installed correctly.
 	ElasticsearchResourceInvalid ElasticsearchOrchestrationPhase = "Invalid"
 )

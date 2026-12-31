@@ -155,6 +155,13 @@ type ElasticsearchSpec struct {
 	// +listMapKey=name
 	NodeSets []NodeSet `json:"nodeSets"`
 
+	// Stopped stops the cluster if set to true: all the Elasticsearch Pods are removed, whereas the PersistentVolumeClaims,
+	// the Secrets and the certificates are kept. The phase in the status is Stopped once the last Pod is gone.
+	// Set it to false to start the cluster again. Changes made to the NodeSets in the meantime are applied after the start.
+	// A cluster cannot be stopped if any of its master or data nodes does not store its data in a PersistentVolumeClaim.
+	// +kubebuilder:validation:Optional
+	Stopped bool `json:"stopped,omitempty"`
+
 	// UpdateStrategy specifies how updates to the cluster should be performed.
 	// +kubebuilder:validation:Optional
 	UpdateStrategy UpdateStrategy `json:"updateStrategy,omitempty"`

@@ -6,6 +6,7 @@ package validation
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,6 +21,7 @@ import (
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/license"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/label"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
@@ -172,6 +174,107 @@ func Test_hasCorrectNodeRoles(t *testing.T) {
 			hasErrors := len(result) > 0
 			if tt.expectErrors != hasErrors {
 				t.Errorf("expectedErrors=%t hasErrors=%t result=%+v", tt.expectErrors, hasErrors, result)
+			}
+		})
+	}
+}
+
+func Test_validStopped(t *testing.T) {
+	emptyDir := corev1.PodTemplateSpec{Spec: corev1.PodSpec{Volumes: []corev1.Volume{
+		{Name: volume.ElasticsearchDataVolumeName, EmptyDir: &corev1.EmptyDirVolumeSource{}},
+	}}}
+	roles := func(roles ...esv1.NodeRole) *commonv1.Config {
+		return &commonv1.Config{Data: map[string]any{esv1.NodeRoles: roles}}
+	}
+	dataPath := func(path any) *commonv1.Config {
+		return &commonv1.Config{Data: map[string]any{esv1.PathData: path}}
+	}
+	mountedAtOtherPath := corev1.PodSpec{Containers: []corev1.Container{{
+		Name: esv1.ElasticsearchContainerName, VolumeMounts: []corev1.VolumeMount{{Name: "other", MountPath: "/other"}},
+	}}}
+	otherEmptyDir := *mountedAtOtherPath.DeepCopy()
+	otherEmptyDir.Volumes = []corev1.Volume{{Name: "other", EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+
+	tests := []struct {
+		name     string
+		running  bool
+		nodeSets []esv1.NodeSet
+		want     []string // node sets named in the errors
+	}{
+		{
+			name:     "default volumes",
+			nodeSets: []esv1.NodeSet{{Name: "default"}},
+		},
+		{
+			name:     "emptyDir, all the roles by default",
+			nodeSets: []esv1.NodeSet{{Name: "default", PodTemplate: emptyDir}},
+			want:     []string{"default"},
+		},
+		{
+			name:     "emptyDir, but the cluster is not stopped",
+			running:  true,
+			nodeSets: []esv1.NodeSet{{Name: "default", PodTemplate: emptyDir}},
+		},
+		{
+			name: "emptyDir for dedicated masters and one data tier",
+			nodeSets: []esv1.NodeSet{
+				{Name: "master", Config: roles(esv1.MasterRole), PodTemplate: emptyDir},
+				{Name: "hot", Config: roles(esv1.DataHotRole)},
+				{Name: "warm", Config: roles(esv1.DataWarmRole), PodTemplate: emptyDir},
+			},
+			want: []string{"master", "warm"},
+		},
+		{
+			name: "emptyDir for nodes that can lose their volume",
+			nodeSets: []esv1.NodeSet{
+				{Name: "default"},
+				{Name: "coordinating", Config: roles(), PodTemplate: emptyDir},
+				{Name: "ingest", Config: roles(esv1.IngestRole, esv1.MLRole), PodTemplate: emptyDir},
+				{Name: "frozen", Config: roles(esv1.DataFrozenRole), PodTemplate: emptyDir},
+			},
+		},
+		{
+			name:     "emptyDir, but no node uses it",
+			nodeSets: []esv1.NodeSet{{Name: "default"}, {Name: "unused", PodTemplate: emptyDir}},
+		},
+		{
+			name: "other data path in an emptyDir, the default claim is not used",
+			nodeSets: []esv1.NodeSet{
+				{Name: "default", Config: dataPath("/other"), PodTemplate: corev1.PodTemplateSpec{Spec: otherEmptyDir}},
+			},
+			want: []string{"default"},
+		},
+		{
+			name: "other data path in a claim",
+			nodeSets: []esv1.NodeSet{{
+				Name: "default", Config: dataPath("/other"), PodTemplate: corev1.PodTemplateSpec{Spec: mountedAtOtherPath},
+				VolumeClaimTemplates: []corev1.PersistentVolumeClaim{{Name: "other"}},
+			}},
+		},
+		{
+			name:     "several data paths",
+			nodeSets: []esv1.NodeSet{{Name: "default", Config: dataPath([]string{volume.ElasticsearchDataMountPath, "/other"})}},
+			want:     []string{"default"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			es := es("8.17.0")
+			es.Spec.Stopped = !tt.running
+			for _, nodeSet := range tt.nodeSets {
+				if nodeSet.Name != "unused" {
+					nodeSet.Count = 1
+				}
+				es.Spec.NodeSets = append(es.Spec.NodeSets, nodeSet)
+			}
+
+			// run all the validations: no other one must reject these clusters
+			errs := check(es, validations(t.Context(), license.MockLicenseChecker{}, nil))
+			require.Len(t, errs, len(tt.want))
+			for i, nodeSet := range tt.want {
+				assert.Equal(t, field.ErrorTypeForbidden, errs[i].Type)
+				assert.Equal(t, "spec.stopped", errs[i].Field)
+				assert.Contains(t, errs[i].Detail, fmt.Sprintf("%q", nodeSet))
 			}
 		})
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1alpha1"
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
+	es_sset "github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/sset"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/volume"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
@@ -74,6 +75,24 @@ func TestNodeSetsResourcesResourcesFromStatefulSets(t *testing.T) {
 				Requests: map[corev1.ResourceName]resource.Quantity{
 					corev1.ResourceStorage: resource.MustParse("10Gi"),
 				},
+			},
+		},
+		{
+			name: "The cluster is stopped, or is being started",
+			args: args{
+				statefulSets: []client.Object{
+					withReplicasBeforeStop(buildStatefulSet("nodeset-1", 0, nil, nil), "3"),
+					withReplicasBeforeStop(buildStatefulSet("nodeset-2", 2, nil, nil), "1"), // scaled up in the meantime
+				},
+				es: esv1.Elasticsearch{ObjectMeta: metav1.ObjectMeta{Name: "esname", Namespace: "esns"}},
+				autoscalingPolicySpec: v1alpha1.AutoscalingPolicySpec{
+					NamedAutoscalingPolicy: v1alpha1.NamedAutoscalingPolicy{Name: "aspec"},
+				},
+				nodeSets: []string{"nodeset-1", "nodeset-2"},
+			},
+			wantNodeSetsResources: &v1alpha1.NodeSetsResources{
+				Name:             "aspec",
+				NodeSetNodeCount: []v1alpha1.NodeSetNodeCount{{Name: "nodeset-1", NodeCount: 3}, {Name: "nodeset-2", NodeCount: 2}},
 			},
 		},
 		{
@@ -272,4 +291,9 @@ func buildStatefulSet(
 func int32ptr(i int) *int32 {
 	v := int32(i)
 	return &v
+}
+
+func withReplicasBeforeStop(statefulSet *appsv1.StatefulSet, replicas string) *appsv1.StatefulSet {
+	statefulSet.Annotations = map[string]string{es_sset.ReplicasBeforeStopAnnotation: replicas}
+	return statefulSet
 }

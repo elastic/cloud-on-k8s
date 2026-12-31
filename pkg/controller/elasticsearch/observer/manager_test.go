@@ -55,6 +55,41 @@ func cluster(name string) types.NamespacedName {
 	return types.NamespacedName{Namespace: "ns", Name: name}
 }
 
+func TestManager_ObservedStateResolver_stopped(t *testing.T) {
+	name := cluster("cluster")
+	es := esObject(name)
+	es.Spec.Stopped = true
+	requests := 0
+	esClient := client.NewMockClient(version.MustParse("8.17.0"), func(req *http.Request) *http.Response {
+		requests++
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(bytes.NewBufferString(fixtures.HealthSample)),
+			Header:     make(http.Header),
+			Request:    req,
+		}
+	})
+	m := NewManager(0, nil) // observe once per reconciliation, not in the background
+	resolve := func(isServiceReady bool) esv1.ElasticsearchHealth {
+		return m.ObservedStateResolver(t.Context(), es, func(client.Client) client.Client { return esClient }, isServiceReady)()
+	}
+
+	// to be stopped, but the nodes still run
+	require.Equal(t, esv1.ElasticsearchGreenHealth, resolve(true))
+	require.Equal(t, []types.NamespacedName{name}, m.List())
+	require.Equal(t, 1, requests)
+	// no node runs anymore: there is nothing to observe
+	for range 2 {
+		require.Equal(t, esv1.ElasticsearchUnknownHealth, resolve(false))
+		require.Empty(t, m.List())
+	}
+	require.Equal(t, 1, requests)
+	// observed again once the start is requested
+	es.Spec.Stopped = false
+	resolve(false)
+	require.Equal(t, []types.NamespacedName{name}, m.List())
+}
+
 func TestManager_Observe(t *testing.T) {
 	fakeClient := fakeEsClient200(client.BasicAuth{})
 	fakeClientWithDifferentUser := fakeEsClient200(client.BasicAuth{Name: "name", Password: "another-one"})

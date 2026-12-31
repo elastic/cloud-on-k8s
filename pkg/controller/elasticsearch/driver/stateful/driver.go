@@ -140,6 +140,13 @@ func (d *Driver) reconcileWithSharedState(
 
 	d.maybeResetPausedCondition()
 
+	// Stateful specific: stop or start the cluster
+	skipNodeSpecs, stoppedResults := d.reconcileStopped(ctx, sharedState.Meta)
+	results.WithResults(stoppedResults)
+	if skipNodeSpecs {
+		return results
+	}
+
 	// Stateful specific: Node specs (StatefulSets, upgrades, downscales)
 	return results.WithResults(d.reconcileNodeSpecs(
 		ctx, sharedState.ESReachable, sharedState.ESClient, d.ReconcileState,
@@ -193,18 +200,23 @@ func (d *Driver) reconcileCriticalStepsWhilePaused(
 		return results.WithError(err)
 	}
 
-	if supportsNodeShutdown(state.ESClient.Version()) {
+	actualPods, err := es_sset.GetActualPodsForCluster(d.Client, d.ES)
+	if err != nil {
+		return results.WithError(err)
+	}
+	// There is no node to talk to if the cluster is stopped. A StatefulSet that is recreated to expand its volumes does not exist
+	// for a while, unlike its Pods.
+	stopped := d.isStopped(actualSets) && (!d.ES.Spec.Stopped || len(actualPods) == 0)
+	if stopped && actualSets.ExpectedNodeCount() == 0 {
+		d.reportStopped()
+	}
+	if !stopped && supportsNodeShutdown(state.ESClient.Version()) {
 		esState := NewMemoizingESState(ctx, state.ESClient)
 		nodeNameToID, err := esState.NodeNameToID()
 		if err != nil {
 			return results.WithError(err)
 		}
 		nodeShutdown := shutdown.NewNodeShutdown(state.ESClient, nodeNameToID, esclient.Restart, "", nil, log)
-		actualPods, err := es_sset.GetActualPodsForCluster(d.Client, d.ES)
-		if err != nil {
-			return results.WithError(err)
-		}
-
 		terminatingNodes := k8s.PodNames(k8s.TerminatingPods(actualPods))
 		results = results.WithError(nodeShutdown.Clear(ctx,
 			esclient.ShutdownComplete.Applies,
@@ -220,9 +232,13 @@ func (d *Driver) reconcileCriticalStepsWhilePaused(
 		}
 	}
 
-	hasPendingChanges, err := d.hasPendingSpecChanges(ctx, actualSets, state, resolvedConfig, keystoreResources)
-	if err != nil {
-		return results.WithError(err)
+	hasPendingChanges := d.ES.Spec.Stopped != stopped
+	// the other changes made while the cluster is stopped are pending until it is started, not until it is resumed
+	if !stopped && !hasPendingChanges {
+		hasPendingChanges, err = d.hasPendingSpecChanges(ctx, actualSets, state, resolvedConfig, keystoreResources)
+		if err != nil {
+			return results.WithError(err)
+		}
 	}
 
 	message := common.PausedNoChangesMessage

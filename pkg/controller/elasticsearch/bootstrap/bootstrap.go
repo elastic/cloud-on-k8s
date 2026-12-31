@@ -39,8 +39,8 @@ func ReconcileClusterUUID(ctx context.Context, k8sClient k8s.Client, cluster *es
 		return false, nil
 	}
 	if !esReachable {
-		// retry later
-		return true, nil
+		// retry later, unless the cluster is stopped: there is nothing to wait for until it is started
+		return !cluster.Spec.Stopped, nil
 	}
 	clusterUUID, err := getClusterUUID(ctx, esClient)
 	if err != nil {

@@ -51,6 +51,9 @@ spec:
     {{- end }}
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- with .Values.stopped }}
+  stopped: {{ . }}
+  {{- end }}
   {{- if eq (len .Values.nodeSets) 0 }}
   {{ fail "At least one nodeSet is required" }}
   {{- end }}

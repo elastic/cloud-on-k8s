@@ -57,6 +57,21 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: volumeClaimDeletePolicy can only be one of 'DeleteOnScaledownOnly' or 'DeleteOnScaledownAndClusterDeletion'
+  - it: should not be stopped by default
+    release:
+      name: quickstart
+    asserts:
+      - notExists:
+          path: spec.stopped
+  - it: setting stopped should work properly
+    set:
+      stopped: true
+    release:
+      name: quickstart
+    asserts:
+      - equal:
+          path: spec.stopped
+          value: true
   - it: should render labels, annotations, and additional custom values properly
     set:
       labels:
