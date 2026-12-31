@@ -110,7 +110,7 @@ This page lists the third-party dependencies used to build {{eck}} from the main
 | [github.com/aws/smithy-go](https://github.com/aws/smithy-go) | v1.33.0 | Apache-2.0 |
 | [github.com/beorn7/perks](https://github.com/beorn7/perks) | v1.0.1 | MIT |
 | [github.com/cenkalti/backoff/v4](https://github.com/cenkalti/backoff) | v4.3.0 | MIT |
-| [github.com/cenkalti/backoff/v5](https://github.com/cenkalti/backoff) | v5.0.3 | MIT |
+| [github.com/cenkalti/backoff/v7](https://github.com/cenkalti/backoff) | v7.0.3 | MIT |
 | [github.com/cespare/xxhash/v2](https://github.com/cespare/xxhash) | v2.3.0 | MIT |
 | [github.com/cncf/xds/go](https://github.com/cncf/xds) | v0.0.0-20260202195803-dba9d589def2 | Apache-2.0 |
 | [github.com/docker/cli](https://github.com/docker/cli) | v29.7.2+incompatible | Apache-2.0 |
@@ -166,7 +166,7 @@ This page lists the third-party dependencies used to build {{eck}} from the main
 | [github.com/googleapis/enterprise-certificate-proxy](https://github.com/googleapis/enterprise-certificate-proxy) | v0.3.26 | Apache-2.0 |
 | [github.com/googleapis/gax-go/v2](https://github.com/googleapis/gax-go) | v2.27.1 | BSD-3-Clause |
 | [github.com/gorilla/websocket](https://github.com/gorilla/websocket) | v1.5.4-0.20250319132907-e064f32e3674 | BSD-2-Clause |
-| [github.com/grpc-ecosystem/grpc-gateway/v2](https://github.com/grpc-ecosystem/grpc-gateway) | v2.29.0 | BSD-3-Clause |
+| [github.com/grpc-ecosystem/grpc-gateway/v2](https://github.com/grpc-ecosystem/grpc-gateway) | v2.34.0 | BSD-3-Clause |
 | [github.com/hashicorp/errwrap](https://github.com/hashicorp/errwrap) | v1.1.0 | MPL-2.0 |
 | [github.com/hashicorp/go-cleanhttp](https://github.com/hashicorp/go-cleanhttp) | v0.5.2 | MPL-2.0 |
 | [github.com/hashicorp/go-hclog](https://github.com/hashicorp/go-hclog) | v1.6.3 | MIT |
@@ -233,8 +233,8 @@ This page lists the third-party dependencies used to build {{eck}} from the main
 | [go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc](https://go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc) | v0.72.0 | Apache-2.0 |
 | [go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp](https://go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp) | v0.72.0 | Apache-2.0 |
 | [go.opentelemetry.io/otel](https://go.opentelemetry.io/otel) | v1.48.0 | Apache-2.0 |
-| [go.opentelemetry.io/otel/exporters/otlp/otlptrace](https://go.opentelemetry.io/otel/exporters/otlp/otlptrace) | v1.45.0 | Apache-2.0 |
-| [go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc](https://go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc) | v1.45.0 | Apache-2.0 |
+| [go.opentelemetry.io/otel/exporters/otlp/otlptrace](https://go.opentelemetry.io/otel/exporters/otlp/otlptrace) | v1.48.0 | Apache-2.0 |
+| [go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc](https://go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc) | v1.48.0 | Apache-2.0 |
 | [go.opentelemetry.io/otel/exporters/stdout/stdoutmetric](https://go.opentelemetry.io/otel/exporters/stdout/stdoutmetric) | v1.48.0 | Apache-2.0 |
 | [go.opentelemetry.io/otel/log](https://go.opentelemetry.io/otel/log) | v1.48.0 | Apache-2.0 |
 | [go.opentelemetry.io/otel/metric](https://go.opentelemetry.io/otel/metric) | v1.48.0 | Apache-2.0 |
