@@ -6156,11 +6156,11 @@ third-party archives.
 
 --------------------------------------------------------------------------------
 Module  : k8s.io/utils
-Version : v0.0.0-20261209134722-0fdc4ec4e9cd
-Time    : 2026-12-09T13:47:22Z
+Version : v0.0.0-20261228143213-df350c747765
+Time    : 2026-12-28T14:32:13Z
 Licence : Apache-2.0
 
-Contents of probable licence file $GOMODCACHE/k8s.io/utils@v0.0.0-20261209134722-0fdc4ec4e9cd/LICENSE:
+Contents of probable licence file $GOMODCACHE/k8s.io/utils@v0.0.0-20261228143213-df350c747765/LICENSE:
 
 
                                  Apache License
