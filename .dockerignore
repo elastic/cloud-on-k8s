@@ -1,0 +1,58 @@
+# Build context filter for the images built from the repository root:
+#   - operator image   build/Dockerfile
+#   - e2e tests image  test/e2e/Dockerfile
+#
+# This is an allowlist: everything is excluded, then only what the Dockerfiles COPY is added back.
+# The build context is the working tree and not the git index, so an untracked local file inside a
+# copied directory ends up in the image, and the image may be pushed to a registry.
+#
+# When a Dockerfile needs a new path, add it here. A missing path fails the build with
+# "not found", which is the intended behaviour.
+
+# -- exclude everything
+*
+
+# -- Go module and build entrypoint
+!Makefile
+!go.mod
+!go.sum
+
+# -- licenses copied into the operator image by 'COPY *.txt /licenses/'
+!LICENSE.txt
+!NOTICE.txt
+
+# -- sources
+!cmd/
+!pkg/
+!test/
+
+# -- config: only the paths read by the operator build and the e2e tests.
+#    Do not allow 'config/' as a whole: it is where local, untracked manifests tend to be dropped.
+!config/eck.yaml
+!config/crds/
+!config/e2e/
+!config/recipes/
+!config/samples/
+
+# -- license public keys, fetched from Vault before the build (operator image)
+!build/*.key
+
+# -- script run by 'make go-build-fips' in the operator image
+!.buildkite/scripts/build/verify-fips-binary.sh
+
+# -- never ship these, wherever they are. Keep this block last: the last matching pattern wins.
+**/dev-private.key
+**/*-private.key
+**/test-license.json
+**/*-license.json
+**/monitoring-secrets.json
+**/deployer-config*.yml
+**/.env
+**/.registry.env
+**/.DS_Store
+**/*.test
+**/*.out
+**/elasticsearch.json
+
+# -- tracked unit test fixture that shares its name with the real e2e test license
+!pkg/controller/common/license/testdata/test-license.json
