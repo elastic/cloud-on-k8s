@@ -5,14 +5,20 @@ nameOverride: "elastic-operator"
 fullnameOverride: "elastic-operator"
 
 # managedNamespaces is the set of namespaces that the operator manages. Leave empty to manage all namespaces.
-# Mutually exclusive with managedNamespaceSelector.
+# Mutually exclusive with managedNamespaceSelector and singleNamespaceMode.
 managedNamespaces: []
+
+# singleNamespaceMode makes the operator manage only the namespace it is installed in, without having to repeat that
+# namespace in managedNamespaces. It does not change the RBAC scope: also set createClusterScopedResources to false to
+# restrict the operator permissions to that namespace.
+# Mutually exclusive with managedNamespaces, managedNamespaceSelector and softMultiTenancy.
+singleNamespaceMode: false
 
 # managedNamespaceSelector is a Kubernetes label selector that dynamically controls which namespaces the operator manages.
 # The operator watches all namespaces cluster-wide and filters events by matching each namespace's labels against
 # this selector at runtime. When a namespace gains or loses the matching labels the operator automatically
 # starts or stops managing resources in that namespace without a restart.
-# Mutually exclusive with managedNamespaces. Requires createClusterScopedResources: true.
+# Mutually exclusive with managedNamespaces and singleNamespaceMode. Requires createClusterScopedResources: true.
 # Examples:
 #   managedNamespaceSelector:
 #     matchLabels:

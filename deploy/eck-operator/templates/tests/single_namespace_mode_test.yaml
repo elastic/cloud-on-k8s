@@ -1,0 +1,76 @@
+suite: test singleNamespaceMode
+release:
+  namespace: my-namespace
+templates:
+  - configmap.yaml
+  - role-bindings.yaml
+  - validate-chart.yaml
+tests:
+  - it: should not restrict namespaces by default
+    template: configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["eck.yaml"]
+          pattern: "(?m)^namespaces:"
+  - it: should set namespaces from managedNamespaces when singleNamespaceMode is disabled
+    template: configmap.yaml
+    set:
+      managedNamespaces: [ns1, ns2]
+    asserts:
+      - matchRegex:
+          path: data["eck.yaml"]
+          pattern: "(?m)^namespaces: \\[ns1,ns2\\]$"
+  - it: should set namespaces to the release namespace
+    template: configmap.yaml
+    set:
+      singleNamespaceMode: true
+    asserts:
+      - matchRegex:
+          path: data["eck.yaml"]
+          pattern: "(?m)^namespaces: \\[my-namespace\\]$"
+  - it: should only create a Role and RoleBinding in the release namespace without cluster-scoped resources
+    template: role-bindings.yaml
+    set:
+      singleNamespaceMode: true
+      createClusterScopedResources: false
+      webhook.enabled: false
+      config.validateStorageClass: false
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        isKind:
+          of: Role
+      - documentIndex: 1
+        isKind:
+          of: RoleBinding
+      - equal:
+          path: metadata.namespace
+          value: my-namespace
+  - it: should fail when managedNamespaces is also set
+    template: validate-chart.yaml
+    set:
+      singleNamespaceMode: true
+      managedNamespaces: [ns1]
+    asserts:
+      - failedTemplate:
+          errorMessage: singleNamespaceMode and managedNamespaces are mutually exclusive
+  - it: should fail when managedNamespaceSelector is also set
+    template: validate-chart.yaml
+    set:
+      singleNamespaceMode: true
+      managedNamespaceSelector:
+        matchLabels:
+          eck-managed: "true"
+    asserts:
+      - failedTemplate:
+          errorMessage: singleNamespaceMode and managedNamespaceSelector are mutually exclusive
+  - it: should fail when softMultiTenancy is also enabled
+    template: validate-chart.yaml
+    set:
+      singleNamespaceMode: true
+      softMultiTenancy.enabled: true
+      kubeAPIServerIP: 10.0.0.1
+    asserts:
+      - failedTemplate:
+          errorMessage: singleNamespaceMode and softMultiTenancy are mutually exclusive

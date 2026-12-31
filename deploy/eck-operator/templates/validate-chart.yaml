@@ -1,4 +1,8 @@
 {{- if .Values.softMultiTenancy.enabled -}}
+  {{- if .Values.singleNamespaceMode -}}
+  {{- fail "singleNamespaceMode and softMultiTenancy are mutually exclusive" -}}
+  {{- end -}}
+
   {{- if has .Release.Namespace .Values.managedNamespaces -}}
   {{- fail "Operator namespace cannot be in managed namespaces when soft multi-tenancy is enabled" -}}
   {{- end -}}
@@ -35,5 +39,15 @@
 
   {{- if not .Values.createClusterScopedResources -}}
   {{- fail "managedNamespaceSelector requires createClusterScopedResources to be true" -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if .Values.singleNamespaceMode -}}
+  {{- if not (empty .Values.managedNamespaces) -}}
+  {{- fail "singleNamespaceMode and managedNamespaces are mutually exclusive" -}}
+  {{- end -}}
+
+  {{- if not (empty .Values.managedNamespaceSelector) -}}
+  {{- fail "singleNamespaceMode and managedNamespaceSelector are mutually exclusive" -}}
   {{- end -}}
 {{- end -}}
