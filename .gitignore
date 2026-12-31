@@ -48,6 +48,7 @@ docs/html/*
 hack/deployer/deployer
 hack/deployer/config/deployer-config*.yml
 hack/deployer/config/provider
+ocp-diagnostics/
 
 # ignore CI config files
 deployer-config.yml

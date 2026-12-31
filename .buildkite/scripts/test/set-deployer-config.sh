@@ -17,6 +17,7 @@
 #   DEPLOYER_CLIENT_VERSION
 #   DEPLOYER_KIND_NODE_IMAGE
 #   DEPLOYER_KIND_IP_FAMILY
+#   DEPLOYER_DIAGNOSTICS_DIR
 
 set -eu
 
@@ -64,6 +65,10 @@ write_deployer_config() {
     # to handle case such as 'gke-autopilot'
     w "  ${E2E_PROVIDER%%-*}:"
     w "    gCloudProject: elastic-cloud-dev"
+    # set by pipeline-gen, see providerDiagnosticsDir
+    if [[ "${DEPLOYER_DIAGNOSTICS_DIR:-}" != "" ]]; then
+    w "    diagnosticsDir: ${DEPLOYER_DIAGNOSTICS_DIR}"
+    fi
     ;; esac
 
     if [[ "${DEPLOYER_KIND_NODE_IMAGE:-}" ]]; then

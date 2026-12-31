@@ -1363,6 +1363,7 @@ func TestOCPPlans(t *testing.T) {
 		wantUserAuth         bool
 		wantImpersonateSA    string
 		wantRegion           string
+		wantDiagnosticsDir   string
 	}{
 		{
 			name:               "ocp-ci uses Manual mode with CI serviceAccount/WIF auth",
@@ -1415,6 +1416,18 @@ overrides:
 			wantUserAuth:       true,
 			wantRegion:         "europe-west6",
 		},
+		{
+			name: "ocp-ci diagnosticsDir override enables diagnostics collection",
+			runConfig: `id: ocp-ci
+overrides:
+  ocp:
+    diagnosticsDir: ocp-diagnostics
+`,
+			wantServiceAccount: true,
+			wantUserAuth:       false,
+			wantRegion:         "europe-west6",
+			wantDiagnosticsDir: "ocp-diagnostics",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1430,6 +1443,7 @@ overrides:
 			require.Equal(t, tt.wantServiceAccount, plan.ServiceAccount)
 			require.Equal(t, tt.wantRawImpersonateSA, plan.Ocp.ImpersonateServiceAccount)
 			require.Equal(t, tt.wantRegion, plan.Ocp.Region)
+			require.Equal(t, tt.wantDiagnosticsDir, plan.Ocp.DiagnosticsDir)
 
 			d := &OCPDriver{plan: plan}
 			require.Equal(t, tt.wantUserAuth, d.useUserAuth())
@@ -1987,4 +2001,74 @@ func Test_runCCOCTLWithRetry_deleteExitZero(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, attempts)
 	require.Equal(t, 1, sleeps)
+}
+
+func Test_collectDiagnostics(t *testing.T) {
+	tests := []struct {
+		name      string
+		stateDir  map[string]string
+		wantFiles map[string]string
+		wantErr   bool
+	}{
+		{
+			name: "copies the installer log and log bundles",
+			stateDir: map[string]string{
+				".openshift_install.log":            "level=error msg=Bootstrap failed to complete\n",
+				"log-bundle-20261224221450.tar.gz":  "bundle",
+				"log-bundle-20261224223010.tar.gz":  "second bundle",
+				"metadata.json":                     "{}",
+				"serial-log-bundle-20261224.tar.gz": "partial",
+			},
+			wantFiles: map[string]string{
+				"openshift_install.log":            "level=error msg=Bootstrap failed to complete\n",
+				"log-bundle-20261224221450.tar.gz": "bundle",
+				"log-bundle-20261224223010.tar.gz": "second bundle",
+			},
+		},
+		{
+			name: "copies the installer log without log bundle",
+			stateDir: map[string]string{
+				".openshift_install.log": "level=error msg=failed\n",
+			},
+			wantFiles: map[string]string{
+				"openshift_install.log": "level=error msg=failed\n",
+			},
+		},
+		{
+			name: "copies the log bundles without installer log",
+			stateDir: map[string]string{
+				"log-bundle-20261224221450.tar.gz": "bundle",
+			},
+			wantFiles: map[string]string{
+				"log-bundle-20261224221450.tar.gz": "bundle",
+			},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			for name, content := range tt.stateDir {
+				require.NoError(t, os.WriteFile(filepath.Join(stateDir, name), []byte(content), 0o600))
+			}
+			dir := filepath.Join(t.TempDir(), "ocp-diagnostics")
+
+			err := collectDiagnostics(stateDir, dir)
+			require.Equal(t, tt.wantErr, err != nil, "unexpected error: %v", err)
+
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			got := map[string]string{}
+			for _, entry := range entries {
+				data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+				require.NoError(t, err)
+				got[entry.Name()] = string(data)
+				// the Buildkite agent uploads the files as a non-root user
+				info, err := entry.Info()
+				require.NoError(t, err)
+				require.Equal(t, os.FileMode(0o644), info.Mode().Perm(), entry.Name())
+			}
+			require.Equal(t, tt.wantFiles, got)
+		})
+	}
 }

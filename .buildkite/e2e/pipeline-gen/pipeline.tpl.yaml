@@ -38,6 +38,13 @@ steps:
           make run-deployer
           {{- end }}
 
+        {{- if $test.DiagnosticsDir }}
+
+        # diagnostics saved by the deployer when the cluster creation fails
+        artifact_paths:
+          - "{{ $test.DiagnosticsDir }}/*"
+        {{- end }}
+
         agents:
           {{- if $test.Dind }}
           provider: "gcp"

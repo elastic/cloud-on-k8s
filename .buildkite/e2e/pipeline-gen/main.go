@@ -45,6 +45,7 @@ const (
 	EnvVarE2EImage                 = "E2E_IMG"
 	EnvVarRestrictWatchedResources = "RESTRICT_WATCHED_RESOURCES"
 	EnvVarContainerSuffix          = "CONTAINER_SUFFIX"
+	EnvVarDiagnosticsDir           = "DEPLOYER_DIAGNOSTICS_DIR"
 
 	K8sInDockerMachineType = "n1-standard-16"
 )
@@ -62,6 +63,11 @@ var (
 	// providersWithGCPWIF are k8s providers that authenticate to GCP via Buildkite Workload Identity Federation.
 	// Note: auth-gcp-wif.sh assumes gke* runs directly on the agent (not in providersInDocker) for executable token refresh.
 	providersWithGCPWIF = []string{"gke", "gke-autopilot", "ocp"}
+	// providerDiagnosticsDir are the directories where the deployer saves the diagnostics of a failed cluster creation,
+	// uploaded as artifacts of the create cluster step.
+	providerDiagnosticsDir = map[string]string{
+		"ocp": "ocp-diagnostics",
+	}
 
 	semverRE = regexp.MustCompile(`\d*\.\d*\.\d*(-\w*)?`)
 	chars    = []rune("abcdefghijklmnopqrstuvwxyz")
@@ -226,6 +232,7 @@ type TestsSuiteRun struct {
 	Cleanup          bool
 	RemoteKubeconfig bool
 	GCPWIF           bool
+	DiagnosticsDir   string
 }
 
 func newTestsSuite(groupLabel string, fixed Env, mixedLen int, mixed Env) (TestsSuiteRun, error) {
@@ -255,7 +262,14 @@ func newTestsSuite(groupLabel string, fixed Env, mixedLen int, mixed Env) (Tests
 		Cleanup:          !slices.Contains(providersNoCleanup, provider),
 		RemoteKubeconfig: !slices.Contains(providersNoRemoteConfig, provider),
 		GCPWIF:           slices.Contains(providersWithGCPWIF, provider),
+		DiagnosticsDir:   providerDiagnosticsDir[provider],
 		Env:              env,
+	}
+	if diagnosticsDir, ok := lookupEnv(EnvVarDiagnosticsDir, fixed, mixed); ok {
+		t.DiagnosticsDir = diagnosticsDir
+	}
+	if t.DiagnosticsDir != "" {
+		t.Env[EnvVarDiagnosticsDir] = t.DiagnosticsDir
 	}
 
 	// merge fixed and mixed vars

@@ -39,6 +39,8 @@ const (
 	ocpCredReqsDirName            = "credreqs"
 	ocpTerraformPlatformVarsFile  = "terraform.platform.auto.tfvars.json"
 	ocpInstallStateFile           = ".openshift_install_state.json"
+	ocpInstallLogFile             = ".openshift_install.log"
+	ocpLogBundlePattern           = "log-bundle-*.tar.gz" // log bundles the installer gathers when the bootstrap or control plane creation fails
 	ocpTerraformVariablesStateKey = "*tfvars.TerraformVariables"
 	DefaultOCPRunConfigTemplate   = `id: ocp-dev
 overrides:
@@ -317,7 +319,65 @@ func (d *OCPDriver) create() error {
 	// this way we can run a delete operation even on failed
 	// deployments to clean all the resources on GCP.
 	d.uploadClusterStateBestEffort()
+	if err != nil {
+		// The cleanup deletes the installer state, keep what is needed to debug the failure.
+		d.collectDiagnosticsBestEffort()
+	}
 	return err
+}
+
+// collectDiagnosticsBestEffort copies the installer log and log bundles to the configured diagnostics directory, if any.
+// Errors are only logged.
+func (d *OCPDriver) collectDiagnosticsBestEffort() {
+	dir := d.plan.Ocp.DiagnosticsDir
+	if dir == "" {
+		return
+	}
+	log.Printf("Collecting OCP diagnostics in %s", dir)
+	if err := collectDiagnostics(d.runtimeState.ClusterStateDir, dir); err != nil {
+		log.Printf("warning: failed to collect OCP diagnostics in %s: %v", dir, err)
+	}
+}
+
+// collectDiagnostics copies the installer log and log bundles from stateDir to dir. The installer log is copied without
+// its leading dot so that it is not hidden.
+func collectDiagnostics(stateDir, dir string) error {
+	bundles, err := filepath.Glob(filepath.Join(stateDir, ocpLogBundlePattern))
+	if err != nil {
+		return err
+	}
+	if len(bundles) == 0 {
+		log.Printf("No installer log bundle found in %s", stateDir)
+	}
+	// World-readable: in CI the files are written by root in a container and uploaded by a non-root Buildkite agent.
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	errs := []error{copyDiagnosticsFile(filepath.Join(stateDir, ocpInstallLogFile), filepath.Join(dir, strings.TrimPrefix(ocpInstallLogFile, ".")))}
+	for _, bundle := range bundles {
+		errs = append(errs, copyDiagnosticsFile(bundle, filepath.Join(dir, filepath.Base(bundle))))
+	}
+	return errors.Join(errs...)
+}
+
+// copyDiagnosticsFile streams src to a world-readable dst, see collectDiagnostics.
+func copyDiagnosticsFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = in.Close()
+	}()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func (d *OCPDriver) uploadClusterStateBestEffort() {
