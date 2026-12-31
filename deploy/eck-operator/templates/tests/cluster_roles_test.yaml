@@ -79,3 +79,8 @@ tests:
       - documentIndex: 0
         notExists:
           path: rules[*].resources[?(@ == "endpoints")]
+  - it: should not grant access to leases
+    asserts:
+      - documentIndex: 0
+        notExists:
+          path: rules[*].resources[?(@ == "leases")]

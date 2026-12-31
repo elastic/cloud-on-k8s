@@ -40,6 +40,7 @@ const (
 	crdManifestURL      = "https://download.elastic.co/downloads/eck/%s/crds.yaml"
 	operatorManifestURL = "https://download.elastic.co/downloads/eck/%s/operator.yaml"
 	operatorName        = "elastic-operator"
+	leaderElectionRole  = operatorName + "-leader-election"
 
 	csvTemplateFile         = "csv.tpl"
 	annotationsTemplateFile = "annotations.tpl"
@@ -395,7 +396,11 @@ func extractYAMLParts(stream io.Reader) (*yamlExtracts, error) {
 			}
 		case *rbacv1.ClusterRole:
 			if obj.Name == operatorName {
-				parts.operatorRBAC = obj.Rules
+				parts.operatorRBAC = append(parts.operatorRBAC, obj.Rules...)
+			}
+		case *rbacv1.Role:
+			if obj.Name == leaderElectionRole {
+				parts.operatorRBAC = append(parts.operatorRBAC, obj.Rules...)
 			}
 		case *admissionv1.ValidatingWebhookConfiguration:
 			parts.operatorWebhooks = append(parts.operatorWebhooks, *obj)
