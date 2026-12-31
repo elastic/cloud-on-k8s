@@ -111,8 +111,9 @@ tolerations: []
 # affinity defines the node affinity rules for the operator pod.
 affinity: {}
 
-# podDisruptionBudget configures the minimum or the maxium available pods for voluntary disruptions,
-# set to either an integer (e.g. 1) or a percentage value (e.g. 25%).
+# podDisruptionBudget limits voluntary disruptions. Set either limit to an
+# integer (e.g. 1) or a percentage (e.g. 25%). A configured maxUnavailable
+# takes precedence over minAvailable, including its default.
 podDisruptionBudget:
   enabled: false
   minAvailable: 1
