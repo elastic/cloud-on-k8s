@@ -519,8 +519,8 @@ k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad h1:oXImqH8mQNk7PmvzKhmN3d
 k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad/go.mod h1:0/mqHCVhlumdJ3BhCfnjSZQE037nAhNodh1/hK0T8/I=
 k8s.io/kubectl v0.37.2 h1:AGGIhrGSsXtrL6BZWf7Hp2K9yB+2qdx7wovsOP1MiCg=
 k8s.io/kubectl v0.37.2/go.mod h1:0nyX9up426PgGMcGkWjF1DeipLkd41eKZHoLDgop20k=
-k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd h1:3n5CYAudpjP/MsTxogR/suV8TSbrtPgDvh/hdaVfo+Q=
-k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd/go.mod h1:DdQ0BJxlQtuMlKDqdg7X5IMMQCXIk2b3d1/4M9OhUYo=
+k8s.io/utils v0.0.0-20261228143213-df350c747765 h1:RrwMbZzwLDZctLkDiatQs35Q96aTZ1jjtxIKWYwLVnU=
+k8s.io/utils v0.0.0-20261228143213-df350c747765/go.mod h1:DdQ0BJxlQtuMlKDqdg7X5IMMQCXIk2b3d1/4M9OhUYo=
 oras.land/oras-go/v2 v2.7.1 h1:Yq8qSNu/9VC8XmQlpSoyYDOi8vNVfFIRvmoTqus+OCU=
 oras.land/oras-go/v2 v2.7.1/go.mod h1:HmE1D3nJjHFn9gRuJ+rlkqwsVfV8FPWPTZhuhDZGzbs=
 sigs.k8s.io/controller-runtime v0.25.3 h1:b4OcZSY/aKHY8JG+rBlQmQ1xLs574+ZBEjv1dtfLd80=
