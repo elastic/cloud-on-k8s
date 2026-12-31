@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"slices"
-	"strings"
 
 	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
@@ -181,9 +180,7 @@ func certificateTLSOptions(logstash logstashv1alpha1.Logstash) commonv1.TLSOptio
 }
 
 // certificateServices returns the Services whose DNS names and IP addresses are added to the shared certificate:
-// the API Service first, then the other Services for which the self-signed certificate is not disabled, sorted by name.
-// The order does not depend on the order of the spec, because a change in the order of the DNS names and IP addresses
-// issues a new certificate, which restarts the Pods.
+// the API Service first, then the other Services for which the self-signed certificate is not disabled.
 // The API Service is not included if TLS is disabled for it: the API server then uses HTTP, and a change of this
 // Service must not issue a new certificate.
 func certificateServices(logstash logstashv1alpha1.Logstash, apiSvc corev1.Service, reconciled []corev1.Service) []corev1.Service {
@@ -197,9 +194,6 @@ func certificateServices(logstash logstashv1alpha1.Logstash, apiSvc corev1.Servi
 			services = append(services, svc)
 		}
 	}
-	slices.SortStableFunc(services, func(a, b corev1.Service) int {
-		return strings.Compare(a.Name, b.Name)
-	})
 	if logstash.APIServerTLSOptions().Enabled() {
 		services = slices.Insert(services, 0, apiSvc)
 	}
