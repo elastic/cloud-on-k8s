@@ -1,0 +1,50 @@
+suite: test PodDisruptionBudget example
+templates:
+  - templates/extra-objects.yaml
+  - templates/logstash.yaml
+values:
+  - ../../examples/pdb.yaml
+release:
+  name: my-release
+  namespace: my-ns
+tests:
+  - it: should render a PodDisruptionBudget matching the Logstash resource
+    asserts:
+      - isKind:
+          of: PodDisruptionBudget
+        template: templates/extra-objects.yaml
+      - equal:
+          path: apiVersion
+          value: policy/v1
+        template: templates/extra-objects.yaml
+      - equal:
+          path: metadata.name
+          value: my-release-eck-logstash
+        template: templates/extra-objects.yaml
+      - equal:
+          path: metadata.namespace
+          value: my-ns
+        template: templates/extra-objects.yaml
+      - equal:
+          path: spec.minAvailable
+          value: 1
+        template: templates/extra-objects.yaml
+      - equal:
+          path: spec.selector.matchLabels["logstash.k8s.elastic.co/name"]
+          value: my-release-eck-logstash
+        template: templates/extra-objects.yaml
+      - equal:
+          path: spec.selector.matchLabels["common.k8s.elastic.co/type"]
+          value: logstash
+        template: templates/extra-objects.yaml
+      - isKind:
+          of: Logstash
+        template: templates/logstash.yaml
+      - equal:
+          path: metadata.name
+          value: my-release-eck-logstash
+        template: templates/logstash.yaml
+      - equal:
+          path: spec.count
+          value: 3
+        template: templates/logstash.yaml
