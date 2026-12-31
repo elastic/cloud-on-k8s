@@ -7,16 +7,15 @@ package license
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/go-logr/logr"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
@@ -24,7 +23,6 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/elasticsearch/client"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/chrono"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
-	cachemock "github.com/elastic/cloud-on-k8s/v3/pkg/utils/test/mock"
 )
 
 func Test_nextReconcileRelativeTo(t *testing.T) {
@@ -123,14 +121,24 @@ func enterpriseLicense(t *testing.T, licenseType client.ElasticsearchLicenseType
 	bytes, err := json.Marshal(license)
 	require.NoError(t, err)
 	return &corev1.Secret{
-		Labels: commonlicense.LabelsForOperatorScope(license.License.Type),
+		Namespace: testOperatorNamespace,
+		Name:      "eck-license",
+		Labels:    commonlicense.LabelsForOperatorScope(license.License.Type),
 		Data: map[string][]byte{
 			commonlicense.FileName: bytes,
 		},
 	}
 }
 
+const testOperatorNamespace = "elastic-system"
+
 func TestReconcileLicenses_reconcileInternal(t *testing.T) {
+	licenseInOtherNamespace := func() *corev1.Secret {
+		sec := enterpriseLicense(t, client.ElasticsearchLicenseTypePlatinum, 1, false)
+		sec.Namespace = "tenant"
+		return sec
+	}
+
 	tests := []struct {
 		name               string
 		cluster            *esv1.Elasticsearch
@@ -139,6 +147,22 @@ func TestReconcileLicenses_reconcileInternal(t *testing.T) {
 		wantClusterLicense bool
 		wantRequeueAfter   bool
 	}{
+		{
+			name:    "license outside the operator namespace is ignored: delete cluster license",
+			cluster: cluster,
+			k8sResources: []crclient.Object{
+				licenseInOtherNamespace(),
+				&corev1.Secret{
+					Name:      esv1.LicenseSecretName("cluster"),
+					Namespace: "namespace",
+					Data:      map[string][]byte{commonlicense.FileName: []byte("{}")},
+				},
+				cluster,
+			},
+			wantErr:            "",
+			wantClusterLicense: false,
+			wantRequeueAfter:   false,
+		},
 		{
 			name:               "no existing license: nothing to do",
 			cluster:            cluster,
@@ -195,8 +219,9 @@ func TestReconcileLicenses_reconcileInternal(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			client := k8s.NewFakeClient(tt.k8sResources...)
 			r := &ReconcileLicenses{
-				Client:  client,
-				checker: commonlicense.MockLicenseChecker{EnterpriseEnabled: true},
+				Client:            client,
+				OperatorNamespace: testOperatorNamespace,
+				checker:           commonlicense.MockLicenseChecker{EnterpriseEnabled: true},
 			}
 			nsn := k8s.ExtractNamespacedName(tt.cluster)
 			res, err := r.reconcileInternal(context.Background(), reconcile.Request{NamespacedName: nsn}).Aggregate()
@@ -225,79 +250,50 @@ func TestReconcileLicenses_reconcileInternal(t *testing.T) {
 	}
 }
 
-func Test_namespaceFlipRequests(t *testing.T) {
-	// the namespace whose selector match state just changed
-	changedNS := &corev1.Namespace{Name: "ns-a"}
-
-	operatorLicense := corev1.Secret{
-		Name:      "eck-license",
-		Namespace: changedNS.Name,
-		Labels:    map[string]string{commonlicense.LicenseLabelScope: string(commonlicense.LicenseScopeOperator)},
+func Test_licenseSecretRequests(t *testing.T) {
+	es := &esv1.Elasticsearch{Name: "es", Namespace: "ns"}
+	operatorLicense := func(namespace string) *corev1.Secret {
+		return &corev1.Secret{
+			Namespace: namespace,
+			Name:      "eck-license",
+			Labels:    map[string]string{commonlicense.LicenseLabelScope: string(commonlicense.LicenseScopeOperator)},
+		}
 	}
-	esA := esv1.Elasticsearch{Name: "es-a", Namespace: "ns-a"}
-	esB := esv1.Elasticsearch{Name: "es-b", Namespace: "ns-b"}
 
 	tests := []struct {
-		name           string
-		licenseSecrets []corev1.Secret // license secrets in the changed namespace, listed from the cache
-		secretListErr  error
-		clusters       []esv1.Elasticsearch // clusters in the changed namespace, listed from the cache
-		clusterListErr error
-		clientClusters []crclient.Object // clusters visible to the filtering client
-		want           []reconcile.Request
+		name         string
+		secret       *corev1.Secret
+		wantRequests []reconcile.Request
 	}{
 		{
-			name:           "license in the changed namespace: reconcile all clusters visible to the client",
-			licenseSecrets: []corev1.Secret{operatorLicense},
-			clientClusters: []crclient.Object{esA.DeepCopy(), esB.DeepCopy()},
-			want: []reconcile.Request{
-				{Namespace: "ns-a", Name: "es-a"},
-				{Namespace: "ns-b", Name: "es-b"},
-			},
+			name:         "operator license in the operator namespace: reconcile all clusters",
+			secret:       operatorLicense(testOperatorNamespace),
+			wantRequests: []reconcile.Request{{NamespacedName: k8s.ExtractNamespacedName(es)}},
 		},
 		{
-			name:     "no license in the changed namespace: reconcile only its clusters",
-			clusters: []esv1.Elasticsearch{esA},
-			// the filtering client must not be consulted here: this cluster must not show up
-			clientClusters: []crclient.Object{esB.DeepCopy()},
-			want: []reconcile.Request{
-				{Namespace: "ns-a", Name: "es-a"},
-			},
+			name:   "operator license outside the operator namespace: ignore it",
+			secret: operatorLicense("tenant"),
 		},
 		{
-			name:          "error listing license secrets: drop the event",
-			secretListErr: errors.New("cache not started"),
-		},
-		{
-			name:           "error listing clusters: drop the event",
-			clusterListErr: errors.New("cache not started"),
+			name:   "unrelated secret in the operator namespace: ignore it",
+			secret: &corev1.Secret{Namespace: testOperatorNamespace, Name: "unrelated"},
 		},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ch := cachemock.NewCache(t)
-			ch.On("List", mock.Anything, mock.AnythingOfType("*v1.SecretList"), mock.Anything).
-				Run(func(args mock.Arguments) {
-					// the license secret lookup must be scoped to the changed namespace and the operator license scope
-					require.Contains(t, args.Get(2), crclient.InNamespace(changedNS.Name))
-					require.Contains(t, args.Get(2), commonlicense.NewLicenseByScopeSelector(commonlicense.LicenseScopeOperator))
-					args.Get(1).(*corev1.SecretList).Items = tt.licenseSecrets //nolint:forcetypeassert
-				}).
-				Return(tt.secretListErr)
-			// the cluster list from the cache only happens when no license secret was found
-			if tt.secretListErr == nil && len(tt.licenseSecrets) == 0 {
-				ch.On("List", mock.Anything, mock.AnythingOfType("*v1.ElasticsearchList"), mock.Anything).
-					Run(func(args mock.Arguments) {
-						require.Contains(t, args.Get(2), crclient.InNamespace(changedNS.Name))
-						args.Get(1).(*esv1.ElasticsearchList).Items = tt.clusters //nolint:forcetypeassert
-					}).
-					Return(tt.clusterListErr)
-			}
+			var clusterLists int
+			c := k8s.NewFakeClientBuilder(es).WithInterceptorFuncs(interceptor.Funcs{
+				List: func(ctx context.Context, c crclient.WithWatch, list crclient.ObjectList, opts ...crclient.ListOption) error {
+					clusterLists++
+					return c.List(ctx, list, opts...)
+				},
+			}).Build()
 
-			reqs := namespaceFlipRequests(ch, k8s.NewFakeClient(tt.clientClusters...), logr.Discard())(context.Background(), changedNS)
+			got := licenseSecretRequests(c, testOperatorNamespace, logr.Discard())(t.Context(), tt.secret)
 
-			require.ElementsMatch(t, tt.want, reqs)
+			require.ElementsMatch(t, tt.wantRequests, got)
+			// clusters must only be listed for operator licenses in the operator namespace
+			require.Equal(t, len(tt.wantRequests) > 0, clusterLists > 0)
 		})
 	}
 }

@@ -16,8 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	toolsevents "k8s.io/client-go/tools/events"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -64,6 +62,10 @@ func (r *ReconcileTrials) Reconcile(ctx context.Context, request reconcile.Reque
 	defer tracing.EndContextTransaction(ctx)
 
 	log := ulog.FromContext(ctx)
+	if r.OperatorNamespace == "" || request.Namespace != r.OperatorNamespace {
+		// trial licenses are only honored in the operator namespace
+		return reconcile.Result{}, nil
+	}
 	secret, license, err := licensing.TrialLicense(r, request.NamespacedName)
 	if err != nil && errors.IsNotFound(err) {
 		log.Info("Trial license secret has been deleted by user, but trial had been started previously.")
@@ -242,21 +244,16 @@ func newReconciler(mgr manager.Manager, params operator.Parameters) *ReconcileTr
 
 func addWatches(mgr manager.Manager, c controller.Controller, r *ReconcileTrials) error {
 	// Watch the trial status secret and the enterprise trial licenses as well
-	if err := c.Watch(watches.NamespacedKind(r.NamespaceMatcher, mgr.GetCache(), &corev1.Secret{},
+	return c.Watch(watches.NamespacedKind(r.NamespaceMatcher, mgr.GetCache(), &corev1.Secret{},
 		handler.TypedEnqueueRequestsFromMapFunc[*corev1.Secret](func(ctx context.Context, secret *corev1.Secret) []reconcile.Request {
-			req, shouldEnqueue := trialLicenseRequestForSecret(*secret)
+			req, shouldEnqueue := trialLicenseRequestForSecret(*secret, r.OperatorNamespace)
 			if !shouldEnqueue {
 				return nil
 			}
 
 			return []reconcile.Request{req}
 		}),
-	)); err != nil {
-		return err
-	}
-
-	// no-op when the dynamic namespace selector is disabled
-	return watches.WatchNamespaceScopeChange(c, mgr.GetCache(), r.NamespaceMatcher, namespaceFlipRequests(mgr.GetCache()))
+	))
 }
 
 // Add creates a new Trial Controller and adds it to the Manager with default RBAC. The Manager will set fields on the Controller
@@ -265,8 +262,6 @@ func addWatches(mgr manager.Manager, c controller.Controller, r *ReconcileTrials
 // The controller is deliberately not wrapped in the enterprise-license gate of
 // common.NewNamespacedController: a trial is started exactly when no valid enterprise license
 // exists yet, so gating reconciliation on the license would deadlock the trial bootstrap.
-// Namespace scoping is still honored: the watches are namespace-filtered and the flip watch
-// re-enqueues trial secrets when a namespace moves in or out of scope.
 func Add(mgr manager.Manager, params operator.Parameters) error {
 	r := newReconciler(mgr, params)
 
@@ -278,33 +273,16 @@ func Add(mgr manager.Manager, params operator.Parameters) error {
 	return addWatches(mgr, c, r)
 }
 
-// namespaceFlipRequests returns a mapper translating a namespace match-state change into
-// reconcile requests for the enterprise trial license secrets living in the flipped namespace.
-func namespaceFlipRequests(ch cache.Cache) func(context.Context, *corev1.Namespace) []reconcile.Request {
-	return func(ctx context.Context, ns *corev1.Namespace) []reconcile.Request {
-		var secrets corev1.SecretList
-		// List via the cache (not the FilterClient) so that secrets in a namespace being
-		// de-scoped are still visible here.
-		if err := ch.List(ctx, &secrets, client.InNamespace(ns.Name)); err != nil {
-			ulog.FromContext(ctx).Error(err, "Failed to list trial license secrets", "namespace", ns.Name)
-			return nil
-		}
-		var reqs []reconcile.Request
-		for i := range secrets.Items {
-			// enqueue the trial status secret and the enterprise trial licenses as well
-			if r, shouldEnqueue := trialLicenseRequestForSecret(secrets.Items[i]); shouldEnqueue {
-				reqs = append(reqs, r)
-			}
-		}
-		return reqs
-	}
-}
-
 // trialLicenseRequestForSecret resolves a secret to the trial license reconcile request it maps
 // to: an enterprise trial license secret maps to itself, while the trial status secret is
 // redirected, via its annotations, to the trial license it tracks. The boolean is false for
-// secrets unrelated to trials, which should not be enqueued.
-func trialLicenseRequestForSecret(secret corev1.Secret) (reconcile.Request, bool) {
+// secrets unrelated to trials, which should not be enqueued. Only secrets in the operator namespace are considered,
+// and the trial status secret must point to a trial license there.
+func trialLicenseRequestForSecret(secret corev1.Secret, operatorNamespace string) (reconcile.Request, bool) {
+	if secret.GetNamespace() != operatorNamespace {
+		return reconcile.Request{}, false
+	}
+
 	if licensing.IsEnterpriseTrial(secret) {
 		return reconcile.Request{
 			Namespace: secret.GetNamespace(),
@@ -312,7 +290,9 @@ func trialLicenseRequestForSecret(secret corev1.Secret) (reconcile.Request, bool
 		}, true
 	}
 
-	if secret.GetName() == licensing.TrialStatusSecretKey {
+	if secret.GetName() == licensing.TrialStatusSecretKey &&
+		secret.Annotations[licensing.TrialLicenseSecretNamespace] == operatorNamespace &&
+		secret.Annotations[licensing.TrialLicenseSecretName] != "" {
 		return reconcile.Request{
 			Namespace: secret.Annotations[licensing.TrialLicenseSecretNamespace],
 			Name:      secret.Annotations[licensing.TrialLicenseSecretName],

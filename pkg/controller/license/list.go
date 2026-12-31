@@ -14,10 +14,10 @@ import (
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
 )
 
-func reconcileRequestsForAllClusters(c k8s.Client, log logr.Logger) ([]reconcile.Request, error) {
+func reconcileRequestsForAllClusters(ctx context.Context, c k8s.Client, log logr.Logger) ([]reconcile.Request, error) {
 	var clusters esv1.ElasticsearchList
 	// list all clusters
-	err := c.List(context.Background(), &clusters)
+	err := c.List(ctx, &clusters)
 	if err != nil {
 		return nil, err
 	}

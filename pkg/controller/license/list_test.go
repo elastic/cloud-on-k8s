@@ -72,7 +72,7 @@ func Test_listAffectedLicenses(t *testing.T) {
 				client = k8s.NewFailingClient(tt.injectedError)
 			}
 
-			got, err := reconcileRequestsForAllClusters(client, logr.Discard())
+			got, err := reconcileRequestsForAllClusters(t.Context(), client, logr.Discard())
 			if (err != nil) != tt.wantErr {
 				t.Errorf("reconcileRequestsForAllClusters() error = %v, wantErr %v", err, tt.wantErr)
 				return

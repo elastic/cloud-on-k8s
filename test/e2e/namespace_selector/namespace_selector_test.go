@@ -144,7 +144,7 @@ func TestNamespaceSelectorDynamicLabelChangeAssociation(t *testing.T) {
 	}
 
 	k := test.NewK8sClientOrFatal()
-	esNamespace := test.Ctx().ManagedNamespace(1) // this namespace will be off-boarder later so use the second once since the license is installed in the first one.
+	esNamespace := test.Ctx().ManagedNamespace(1) // this namespace will be off-boarded later
 	kbNamespace := test.Ctx().ManagedNamespace(0)
 
 	const eckVisibleLabel = "eck-visible"

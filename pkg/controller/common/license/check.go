@@ -62,7 +62,7 @@ func (lc *checker) publicKeyFor(l EnterpriseLicense) ([]byte, error) {
 
 // CurrentEnterpriseLicense returns the currently valid Enterprise license if installed.
 func (lc *checker) CurrentEnterpriseLicense(ctx context.Context) (*EnterpriseLicense, error) {
-	licenses, err := EnterpriseLicenses(lc.k8sClient)
+	licenses, err := EnterpriseLicenses(lc.k8sClient, lc.operatorNamespace)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to list enterprise licenses")
 	}
