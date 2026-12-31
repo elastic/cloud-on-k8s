@@ -5,7 +5,6 @@
 package license
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -36,7 +35,7 @@ func TestGet(t *testing.T) {
 				}},
 			},
 		}
-		have, err := NewResourceReporter(k8s.NewFakeClient(&es), operatorNs, nil, 0).Get(context.Background())
+		have, err := NewResourceReporter(k8s.NewFakeClient(&es), operatorNs, nil, 0).Get(t.Context())
 		require.NoError(t, err)
 
 		want := LicensingInfo{
@@ -78,7 +77,7 @@ func TestGet(t *testing.T) {
 				}},
 			},
 		}
-		have, err := NewResourceReporter(k8s.NewFakeClient(&es), operatorNs, nil, 0).Get(context.Background())
+		have, err := NewResourceReporter(k8s.NewFakeClient(&es), operatorNs, nil, 0).Get(t.Context())
 		require.NoError(t, err)
 
 		want := LicensingInfo{
@@ -119,7 +118,7 @@ func TestGet(t *testing.T) {
 			},
 		}
 
-		have, err := NewResourceReporter(k8s.NewFakeClient(&es), operatorNs, nil, 0).Get(context.Background())
+		have, err := NewResourceReporter(k8s.NewFakeClient(&es), operatorNs, nil, 0).Get(t.Context())
 		require.NoError(t, err)
 
 		want := LicensingInfo{
@@ -146,7 +145,7 @@ func TestGet(t *testing.T) {
 			},
 		}
 
-		have, err := NewResourceReporter(k8s.NewFakeClient(&kb), operatorNs, nil, 0).Get(context.Background())
+		have, err := NewResourceReporter(k8s.NewFakeClient(&kb), operatorNs, nil, 0).Get(t.Context())
 		require.NoError(t, err)
 
 		want := LicensingInfo{
@@ -187,7 +186,7 @@ func TestGet(t *testing.T) {
 			},
 		}
 
-		have, err := NewResourceReporter(k8s.NewFakeClient(&kb), operatorNs, nil, 0).Get(context.Background())
+		have, err := NewResourceReporter(k8s.NewFakeClient(&kb), operatorNs, nil, 0).Get(t.Context())
 		require.NoError(t, err)
 		want := LicensingInfo{
 			appUsage: map[string]managedMemory{
@@ -224,7 +223,7 @@ func TestGet(t *testing.T) {
 				},
 			},
 		}
-		have, err := NewResourceReporter(k8s.NewFakeClient(&kb), operatorNs, nil, 0).Get(context.Background())
+		have, err := NewResourceReporter(k8s.NewFakeClient(&kb), operatorNs, nil, 0).Get(t.Context())
 		require.NoError(t, err)
 		want := LicensingInfo{
 			appUsage: map[string]managedMemory{
@@ -271,13 +270,13 @@ func Test_Start(t *testing.T) {
 	reporter := NewResourceReporter(k8sClient, operatorNs, nil, refreshPeriod)
 	assert.True(t, reporter.NeedLeaderElection(), "ResourceReporter must only run on the leader")
 	go func() {
-		_ = reporter.Start(context.Background())
+		_ = reporter.Start(t.Context())
 	}()
 
 	// check that the licensing config map exists
 	assert.Eventually(t, func() bool {
 		var cm corev1.ConfigMap
-		err := k8sClient.Get(context.Background(), types.NamespacedName{
+		err := k8sClient.Get(t.Context(), types.NamespacedName{
 			Namespace: operatorNs,
 			Name:      LicensingCfgMapName,
 		}, &cm)
@@ -299,13 +298,13 @@ func Test_Start(t *testing.T) {
 
 	// increase the Elasticsearch nodes count
 	es.Spec.NodeSets[0].Count = 80
-	err := k8sClient.Update(context.Background(), &es)
+	err := k8sClient.Update(t.Context(), &es)
 	assert.NoError(t, err)
 
 	// check that the licensing config map has been updated
 	assert.Eventually(t, func() bool {
 		var cm corev1.ConfigMap
-		err := k8sClient.Get(context.Background(), types.NamespacedName{
+		err := k8sClient.Get(t.Context(), types.NamespacedName{
 			Namespace: operatorNs,
 			Name:      LicensingCfgMapName,
 		}, &cm)
@@ -323,7 +322,7 @@ func Test_Start(t *testing.T) {
 	// check that the license level has been updated
 	assert.Eventually(t, func() bool {
 		var cm corev1.ConfigMap
-		err := k8sClient.Get(context.Background(), types.NamespacedName{
+		err := k8sClient.Get(t.Context(), types.NamespacedName{
 			Namespace: operatorNs,
 			Name:      LicensingCfgMapName,
 		}, &cm)
@@ -356,22 +355,22 @@ func startTrialWith(t *testing.T, k8sClient client.Client, beforeSign, afterSign
 		Name:      "eck-trial",
 	}
 	// simulate user kicking off the trial activation
-	require.NoError(t, commonlicense.CreateTrialLicense(context.Background(), wrappedClient, licenseNSN))
+	require.NoError(t, commonlicense.CreateTrialLicense(t.Context(), wrappedClient, licenseNSN))
 	// fetch user created license
-	licenseSecret, license, err := commonlicense.TrialLicense(wrappedClient, licenseNSN)
+	licenseSecret, license, err := commonlicense.TrialLicense(t.Context(), wrappedClient, licenseNSN)
 	require.NoError(t, err)
 	if beforeSign != nil {
 		beforeSign(&license)
 	}
 	// fill in and sign
-	require.NoError(t, trialState.InitTrialLicense(context.Background(), &license))
+	require.NoError(t, trialState.InitTrialLicense(t.Context(), &license))
 	if afterSign != nil {
 		afterSign(&license)
 	}
 	status, err := commonlicense.ExpectedTrialStatus(operatorNs, licenseNSN, trialState)
 	require.NoError(t, err)
 	// persist status
-	require.NoError(t, wrappedClient.Create(context.Background(), &status))
+	require.NoError(t, wrappedClient.Create(t.Context(), &status))
 	// persist updated license
-	require.NoError(t, commonlicense.UpdateEnterpriseLicense(context.Background(), wrappedClient, licenseSecret, license))
+	require.NoError(t, commonlicense.UpdateEnterpriseLicense(t.Context(), wrappedClient, licenseSecret, license))
 }

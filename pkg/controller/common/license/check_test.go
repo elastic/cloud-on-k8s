@@ -7,12 +7,15 @@ package license
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/chrono"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
@@ -21,7 +24,7 @@ import (
 const testNS = "test-system"
 
 func TestChecker_EnterpriseFeaturesEnabled(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	privKey, err := x509.ParsePKCS1PrivateKey(privateKeyFixture)
 	require.NoError(t, err)
 
@@ -126,7 +129,7 @@ func TestChecker_EnterpriseFeaturesEnabled(t *testing.T) {
 				operatorNamespace: testNS,
 				publicKey:         tt.fields.publicKey,
 			}
-			got, err := lc.EnterpriseFeaturesEnabled(context.Background())
+			got, err := lc.EnterpriseFeaturesEnabled(t.Context())
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Checker.EnterpriseFeaturesEnabled() err = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -150,14 +153,43 @@ func Test_CurrentEnterpriseLicense(t *testing.T) {
 	trialState, err := NewTrialState()
 	require.NoError(t, err)
 	validTrialLicenseFixture := emptyTrialLicenseFixture
-	require.NoError(t, trialState.InitTrialLicense(context.Background(), &validTrialLicenseFixture))
+	require.NoError(t, trialState.InitTrialLicense(t.Context(), &validTrialLicenseFixture))
 	validTrialLicense := asClientObject(validTrialLicenseFixture)
+	// an expired ECK managed trial: rejected on its validity period before the trial status secret is read
+	expiredTrialLicenseFixture := validTrialLicenseFixture
+	expiredTrialLicenseFixture.License.ExpiryDateInMillis = chrono.ToMillis(time.Now().Add(-1 * time.Hour))
+	expiredTrialLicense := asClientObject(expiredTrialLicenseFixture)
 
 	statusSecret, err := ExpectedTrialStatus(testNS, types.NamespacedName{}, trialState)
 	require.NoError(t, err)
 
+	// a license that is not managed by ECK but uses the legacy trial type: validated with the operator public key
+	legacyTrialFixture := validLicenseFixture
+	legacyTrialFixture.License.Type = LicenseTypeLegacyTrial
+	legacyTrialSignature, err := NewSigner(privKey).Sign(legacyTrialFixture)
+	require.NoError(t, err)
+	validLegacyTrialLicense := asClientObject(withSignature(legacyTrialFixture, legacyTrialSignature))
+
+	failSecretList := &interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := list.(*corev1.SecretList); ok {
+				return errors.New("simulated list failure")
+			}
+			return c.List(ctx, list, opts...)
+		},
+	}
+
+	// an unparseable license secret in the operator namespace
+	invalidLicense := &corev1.Secret{
+		Namespace: "test-system",
+		Name:      "malformed-license",
+		Labels:    map[string]string{LicenseLabelScope: string(LicenseScopeOperator)},
+		Data:      map[string][]byte{FileName: []byte("this is not a license")},
+	}
+
 	type fields struct {
 		initialObjects    []client.Object
+		interceptorFuncs  *interceptor.Funcs
 		operatorNamespace string
 		publicKey         []byte
 	}
@@ -169,6 +201,49 @@ func Test_CurrentEnterpriseLicense(t *testing.T) {
 		wantErr  bool
 		wantType OperatorLicenseType
 	}{
+		{
+			name: "error listing license secrets: FAIL",
+			fields: fields{
+				initialObjects:    validLicense,
+				interceptorFuncs:  failSecretList,
+				operatorNamespace: "test-system",
+				publicKey:         publicKeyBytesFixture(t),
+			},
+			want:    false,
+			wantErr: true,
+		},
+		{
+			name: "validation error does not prevent a lower ranked valid license from being used: OK",
+			fields: fields{
+				// the ECK managed trial ranks first but cannot be validated without the trial status secret
+				initialObjects:    []client.Object{validTrialLicense, validLegacyTrialLicense},
+				operatorNamespace: "test-system",
+				publicKey:         publicKeyBytesFixture(t),
+			},
+			want:     true,
+			wantType: LicenseTypeLegacyTrial,
+			wantErr:  false,
+		},
+		{
+			name: "validation error without any valid license: FAIL",
+			fields: fields{
+				initialObjects:    []client.Object{validTrialLicense},
+				operatorNamespace: "test-system",
+				publicKey:         publicKeyBytesFixture(t),
+			},
+			want:    false,
+			wantErr: true,
+		},
+		{
+			name: "expired ECK managed trial without trial status secret: OK",
+			fields: fields{
+				initialObjects:    []client.Object{expiredTrialLicense},
+				operatorNamespace: "test-system",
+				publicKey:         publicKeyBytesFixture(t),
+			},
+			want:    false,
+			wantErr: false,
+		},
 		{
 			name: "get valid enterprise license: OK",
 			fields: fields{
@@ -194,7 +269,7 @@ func Test_CurrentEnterpriseLicense(t *testing.T) {
 		{
 			name: "get valid enterprise license among two licenses: OK",
 			fields: fields{
-				initialObjects:    append(validLicense, validTrialLicense),
+				initialObjects:    []client.Object{validLicense[0], validTrialLicense},
 				operatorNamespace: "test-system",
 				publicKey:         publicKeyBytesFixture(t),
 			},
@@ -221,20 +296,48 @@ func Test_CurrentEnterpriseLicense(t *testing.T) {
 			want:    false,
 			wantErr: true,
 		},
+		{
+			name: "malformed license next to a valid enterprise license is ignored: OK",
+			fields: fields{
+				initialObjects:    []client.Object{validLicense[0], invalidLicense},
+				operatorNamespace: "test-system",
+				publicKey:         publicKeyBytesFixture(t),
+			},
+			want:     true,
+			wantType: LicenseTypeEnterprise,
+			wantErr:  false,
+		},
+		{
+			name: "malformed license only: OK",
+			fields: fields{
+				initialObjects:    []client.Object{invalidLicense},
+				operatorNamespace: "test-system",
+				publicKey:         publicKeyBytesFixture(t),
+			},
+			want:    false,
+			wantErr: false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			builder := k8s.NewFakeClientBuilder(tt.fields.initialObjects...)
+			if tt.fields.interceptorFuncs != nil {
+				builder = builder.WithInterceptorFuncs(*tt.fields.interceptorFuncs)
+			}
 			lc := &checker{
-				k8sClient:         k8s.NewFakeClient(tt.fields.initialObjects...),
+				k8sClient:         builder.Build(),
 				operatorNamespace: tt.fields.operatorNamespace,
 				publicKey:         tt.fields.publicKey,
 			}
-			got, err := lc.CurrentEnterpriseLicense(context.Background())
+			got, err := lc.CurrentEnterpriseLicense(t.Context())
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Checker.CurrentEnterpriseLicense() err = %v, wantErr %v", err, tt.wantErr)
 			}
 			if tt.want != (got != nil) {
 				t.Errorf("Checker.CurrentEnterpriseLicense() = %v, want %v", got, tt.want)
+			}
+			if got != nil {
+				require.Equal(t, tt.wantType, got.License.Type)
 			}
 		})
 	}
@@ -253,7 +356,7 @@ func Test_ValidOperatorLicenseKey(t *testing.T) {
 	trialState, err := NewTrialState()
 	require.NoError(t, err)
 	validTrialLicenseFixture := emptyTrialLicenseFixture
-	require.NoError(t, trialState.InitTrialLicense(context.Background(), &validTrialLicenseFixture))
+	require.NoError(t, trialState.InitTrialLicense(t.Context(), &validTrialLicenseFixture))
 	validTrialLicense := asClientObject(validTrialLicenseFixture)
 
 	statusSecret, err := ExpectedTrialStatus(testNS, types.NamespacedName{}, trialState)
@@ -303,7 +406,7 @@ func Test_ValidOperatorLicenseKey(t *testing.T) {
 		{
 			name: "get valid enterprise license among two licenses: OK",
 			fields: fields{
-				initialObjects:    append(validLicense, validTrialLicense),
+				initialObjects:    []client.Object{validLicense[0], validTrialLicense},
 				operatorNamespace: "test-system",
 				publicKey:         publicKeyBytesFixture(t),
 			},
@@ -328,7 +431,7 @@ func Test_ValidOperatorLicenseKey(t *testing.T) {
 				operatorNamespace: tt.fields.operatorNamespace,
 				publicKey:         tt.fields.publicKey,
 			}
-			licenseType, err := lc.ValidOperatorLicenseKeyType(context.Background())
+			licenseType, err := lc.ValidOperatorLicenseKeyType(t.Context())
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Checker.ValidOperatorLicenseKeyType() err = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -393,7 +496,7 @@ func Test_CurrentEnterpriseLicense_Renewal(t *testing.T) {
 				operatorNamespace: testNS,
 				publicKey:         publicKeyBytesFixture(t),
 			}
-			got, err := lc.CurrentEnterpriseLicense(context.Background())
+			got, err := lc.CurrentEnterpriseLicense(t.Context())
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			require.Equal(t, tt.wantUID, got.License.UID)

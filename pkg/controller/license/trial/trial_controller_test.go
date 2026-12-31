@@ -120,16 +120,16 @@ func TestReconcileTrials_Reconcile(t *testing.T) {
 
 	requireValidTrial := func(c k8s.Client) {
 		var trialLicenseSecret corev1.Secret
-		require.NoError(t, c.Get(context.Background(), trialLicenseNsn, &trialLicenseSecret))
+		require.NoError(t, c.Get(t.Context(), trialLicenseNsn, &trialLicenseSecret))
 		var trialStatusSecret corev1.Secret
-		require.NoError(t, c.Get(context.Background(), types.NamespacedName{
+		require.NoError(t, c.Get(t.Context(), types.NamespacedName{
 			Namespace: testNs,
 			Name:      licensing.TrialStatusSecretKey,
 		}, &trialStatusSecret))
 		pubKeyBytes := trialStatusSecret.Data[licensing.TrialPubkeyKey]
 		key, err := licensing.ParsePubKey(pubKeyBytes)
 		require.NoError(t, err)
-		_, lic, err := licensing.TrialLicense(c, trialLicenseNsn)
+		_, lic, err := licensing.TrialLicense(t.Context(), c, trialLicenseNsn)
 		require.NoError(t, err)
 		require.NoError(t, lic.IsMissingFields())
 		verifier := licensing.Verifier{PublicKey: key}
@@ -302,7 +302,7 @@ func TestReconcileTrials_Reconcile(t *testing.T) {
 				recorder:          toolsevents.NewFakeRecorder(10),
 				trialState:        tt.fields.trialState,
 			}
-			_, err := r.Reconcile(context.Background(), reconcile.Request{
+			_, err := r.Reconcile(t.Context(), reconcile.Request{
 				Namespace: testNs,
 				Name:      trialLicenseName,
 			})
@@ -427,12 +427,12 @@ func TestReconcileTrials_reconcileTrialStatus(t *testing.T) {
 				recorder:          toolsevents.NewFakeRecorder(10),
 				trialState:        tt.fields.trialState,
 			}
-			if err := r.reconcileTrialStatus(context.Background(), trialLicenseNsn, tt.fields.license); (err != nil) != tt.wantErr {
+			if err := r.reconcileTrialStatus(t.Context(), trialLicenseNsn, tt.fields.license); (err != nil) != tt.wantErr {
 				t.Errorf("reconcileTrialStatus() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if tt.assertions != nil {
 				var sec corev1.Secret
-				require.NoError(t, r.Get(context.Background(), types.NamespacedName{
+				require.NoError(t, r.Get(t.Context(), types.NamespacedName{
 					Namespace: testNs,
 					Name:      licensing.TrialStatusSecretKey,
 				}, &sec))

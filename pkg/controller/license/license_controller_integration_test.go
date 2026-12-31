@@ -85,6 +85,7 @@ func TestReconcile(t *testing.T) {
 
 	// Create the EnterpriseLicense object
 	require.NoError(t, CreateEnterpriseLicense(
+		t.Context(),
 		c,
 		types.NamespacedName{Name: "foo", Namespace: "elastic-system"},
 		enterpriseLicense,
@@ -92,7 +93,7 @@ func TestReconcile(t *testing.T) {
 	// give the client some time to sync up
 	test.RetryUntilSuccess(t, func() error {
 		var secs corev1.SecretList
-		err := c.List(context.Background(), &secs)
+		err := c.List(t.Context(), &secs)
 		if err != nil {
 			return err
 		}
@@ -117,12 +118,12 @@ func TestReconcile(t *testing.T) {
 			},
 		},
 	}
-	require.NoError(t, c.Create(context.Background(), cluster))
+	require.NoError(t, c.Create(t.Context(), cluster))
 
 	// test license assignment and ownership being triggered on cluster create
 	test.RetryUntilSuccess(t, func() error {
 		var clusterLicense corev1.Secret
-		if err := c.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: esv1.LicenseSecretName("foo")}, &clusterLicense); err != nil {
+		if err := c.Get(t.Context(), types.NamespacedName{Namespace: "default", Name: esv1.LicenseSecretName("foo")}, &clusterLicense); err != nil {
 			return err
 		}
 		return validateOwnerRef(&clusterLicense, cluster.ObjectMeta)
@@ -235,12 +236,12 @@ func TestDelayingQueueInvariants(t *testing.T) {
 }
 
 // CreateEnterpriseLicense creates an Enterprise license wrapped in a secret.
-func CreateEnterpriseLicense(c k8s.Client, key types.NamespacedName, l license.EnterpriseLicense) error {
+func CreateEnterpriseLicense(ctx context.Context, c k8s.Client, key types.NamespacedName, l license.EnterpriseLicense) error {
 	bytes, err := json.Marshal(l)
 	if err != nil {
 		return errors.Wrap(err, "failed to marshal license")
 	}
-	return c.Create(context.Background(), &corev1.Secret{
+	return c.Create(ctx, &corev1.Secret{
 		ObjectMeta: v1.ObjectMeta{
 			Namespace: key.Namespace,
 			Name:      key.Name,

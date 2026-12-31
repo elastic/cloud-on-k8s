@@ -5,7 +5,7 @@
 package license
 
 import (
-	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -52,13 +52,55 @@ func Test_bestMatchAt(t *testing.T) {
 	type args struct {
 		licenses   []EnterpriseLicense
 		minVersion version.Version
+		// filter defaults to noopFilter
+		filter func(EnterpriseLicense) (bool, error)
+	}
+	platinumLicense := func(uid string) EnterpriseLicense {
+		return EnterpriseLicense{
+			License: LicenseSpec{
+				UID:                uid,
+				ExpiryDateInMillis: chrono.MustMillis("2020-01-31"),
+				StartDateInMillis:  chrono.MustMillis("2019-01-01"),
+				ClusterLicenses: []ElasticsearchLicense{
+					{License: license(twelveMonth, platinum)},
+				},
+			},
+		}
+	}
+	failFilterFor := func(uid string) func(EnterpriseLicense) (bool, error) {
+		return func(l EnterpriseLicense) (bool, error) {
+			if l.License.UID == uid {
+				return false, errors.New("simulated validity check failure")
+			}
+			return true, nil
+		}
 	}
 	tests := []struct {
 		name      string
 		args      args
 		want      client.License
 		wantFound bool
+		wantErr   bool
 	}{
+		{
+			name: "error: the validity of the only license could not be checked",
+			args: args{
+				licenses: []EnterpriseLicense{platinumLicense("a")},
+				filter:   failFilterFor("a"),
+			},
+			wantFound: false,
+			wantErr:   true,
+		},
+		{
+			name: "success: a license whose validity could not be checked is ignored when another one matches",
+			args: args{
+				licenses: []EnterpriseLicense{platinumLicense("a"), platinumLicense("b")},
+				filter:   failFilterFor("a"),
+			},
+			want:      license(twelveMonth, platinum),
+			wantFound: true,
+			wantErr:   false,
+		},
 		{
 			name:      "no result: no licenses",
 			wantFound: false,
@@ -356,7 +398,14 @@ func Test_bestMatchAt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _, found := bestMatchAt(context.Background(), now, &tt.args.minVersion, tt.args.licenses, noopFilter)
+			filter := tt.args.filter
+			if filter == nil {
+				filter = noopFilter
+			}
+			got, _, found, err := bestMatchAt(t.Context(), now, &tt.args.minVersion, tt.args.licenses, filter)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("bestMatchAt() err = %v, wantErr %v", err, tt.wantErr)
+			}
 			if tt.wantFound != found {
 				t.Errorf("bestMatchAt() found = %v, want %v", found, tt.wantFound)
 			}
@@ -474,7 +523,7 @@ func Test_filterValidForType(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := filterValid(context.Background(), now, &tt.args.minVersion, tt.args.licenses, noopFilter); !reflect.DeepEqual(got, tt.want) {
+			if got, _ := filterValid(t.Context(), now, &tt.args.minVersion, tt.args.licenses, noopFilter); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("filterValidForType expected %v, got %v", tt.want, got)
 			}
 		})

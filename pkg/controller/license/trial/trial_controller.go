@@ -64,7 +64,7 @@ func (r *ReconcileTrials) Reconcile(ctx context.Context, request reconcile.Reque
 	defer tracing.EndContextTransaction(ctx)
 
 	log := ulog.FromContext(ctx)
-	secret, license, err := licensing.TrialLicense(r, request.NamespacedName)
+	secret, license, err := licensing.TrialLicense(ctx, r, request.NamespacedName)
 	if err != nil && errors.IsNotFound(err) {
 		log.Info("Trial license secret has been deleted by user, but trial had been started previously.")
 		return reconcile.Result{}, nil
