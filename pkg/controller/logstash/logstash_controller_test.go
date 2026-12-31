@@ -7,8 +7,8 @@ package logstash
 import (
 	"context"
 	"maps"
-	"reflect"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,9 +28,11 @@ import (
 	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	logstashv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/logstash/v1alpha1"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/certificates"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/comparison"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/expectations"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/hash"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/reconciler"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/watches"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/logstash/labels"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/utils/k8s"
@@ -57,6 +59,11 @@ func newReconcileLogstash(objs ...client.Object) *ReconcileLogstash {
 		dynamicWatches: watches.NewDynamicWatches("testCtr"),
 		expectations:   expectations.NewClustersExpectations(client, &appsv1.StatefulSet{}),
 	}
+	r.CertRotation = certificates.RotationParams{
+		Validity:     certificates.DefaultCertValidity,
+		RotateBefore: certificates.DefaultRotateBefore,
+	}
+	r.CACertRotation = r.CertRotation
 	return r
 }
 
@@ -66,7 +73,7 @@ func TestReconcileLogstash_Reconcile(t *testing.T) {
 		name            string
 		objs            []client.Object
 		request         reconcile.Request
-		want            reconcile.Result
+		wantCertRequeue bool
 		expected        logstashv1alpha1.Logstash
 		expectedObjects expectedObjects
 		wantErr         bool
@@ -95,7 +102,6 @@ func TestReconcileLogstash_Reconcile(t *testing.T) {
 					Name:      "testLogstash",
 				},
 			},
-			want: reconcile.Result{},
 			expected: logstashv1alpha1.Logstash{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:       "testLogstash",
@@ -133,7 +139,6 @@ func TestReconcileLogstash_Reconcile(t *testing.T) {
 					Name:      "testLogstashwithtoolongofanamereallylongname",
 				},
 			},
-			want: reconcile.Result{},
 			expected: logstashv1alpha1.Logstash{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:       "testLogstashwithtoolongofanamereallylongname",
@@ -204,7 +209,7 @@ func TestReconcileLogstash_Reconcile(t *testing.T) {
 					Name:      "testLogstash",
 				},
 			},
-			want: reconcile.Result{},
+			wantCertRequeue: true,
 			expectedObjects: []expectedObject{
 				{
 					t:    &corev1.Service{},
@@ -308,7 +313,7 @@ func TestReconcileLogstash_Reconcile(t *testing.T) {
 					Name:      "testLogstash",
 				},
 			},
-			want: reconcile.Result{},
+			wantCertRequeue: true,
 			expectedObjects: []expectedObject{
 				{
 					t:    &corev1.Service{},
@@ -427,7 +432,7 @@ func TestReconcileLogstash_Reconcile(t *testing.T) {
 					Name:      "testLogstash",
 				},
 			},
-			want: reconcile.Result{},
+			wantCertRequeue: true,
 			expectedObjects: []expectedObject{
 				{
 					t:    &corev1.Service{},
@@ -528,7 +533,7 @@ func TestReconcileLogstash_Reconcile(t *testing.T) {
 					Name:      "testLogstash",
 				},
 			},
-			want: reconcile.Result{},
+			wantCertRequeue: true,
 			expectedObjects: []expectedObject{
 				{
 					t: &appsv1.StatefulSet{
@@ -579,13 +584,16 @@ func TestReconcileLogstash_Reconcile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newReconcileLogstash(tt.objs...)
+			started := time.Now()
 			got, err := r.Reconcile(context.Background(), tt.request)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("ReconcileLogstash.Reconcile() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("ReconcileLogstash.Reconcile() = %v, want %v", got, tt.want)
+			if tt.wantCertRequeue {
+				assertCertificateRequeue(t, got, r.CertRotation, started)
+			} else {
+				assert.Equal(t, reconcile.Result{}, got)
 			}
 
 			var Logstash logstashv1alpha1.Logstash
@@ -599,13 +607,23 @@ func TestReconcileLogstash_Reconcile(t *testing.T) {
 	}
 }
 
+func assertCertificateRequeue(t *testing.T, result reconcile.Result, rotation certificates.RotationParams, started time.Time) {
+	t.Helper()
+	delay := rotation.Validity - rotation.RotateBefore
+	// The certificate was created after started. The scheduler allows an extra
+	// second to ensure reconciliation runs inside the rotation window.
+	assert.GreaterOrEqual(t, result.RequeueAfter, delay-time.Since(started))
+	assert.LessOrEqual(t, result.RequeueAfter, delay+time.Second)
+	assert.Equal(t, reconcile.Result{RequeueAfter: result.RequeueAfter}, result)
+}
+
 func TestReconcileLogstash_Resize(t *testing.T) {
 	ctx := context.Background()
 	request := reconcile.Request{Namespace: "test", Name: "testLogstash"}
 
 	tests := []struct {
 		name            string
-		extraVerify     func(r ReconcileLogstash, desiredCapacity string) (reconcile.Result, error)
+		extraVerify     func(t *testing.T, r ReconcileLogstash, desiredCapacity string, started time.Time) (reconcile.Result, error)
 		initialCapacity string
 		desiredCapacity string
 		storageClass    storagev1.StorageClass
@@ -644,7 +662,8 @@ func TestReconcileLogstash_Resize(t *testing.T) {
 			initialCapacity: "1.5Gi",
 			desiredCapacity: "3Gi",
 			storageClass:    resizableStorageClass,
-			extraVerify: func(r ReconcileLogstash, desiredCapacity string) (reconcile.Result, error) {
+			extraVerify: func(t *testing.T, r ReconcileLogstash, desiredCapacity string, started time.Time) (reconcile.Result, error) {
+				t.Helper()
 				// When performing an actual volume resize, the first pass of the reconciler adds annotations to
 				// Logstash with details of the StatefulSet to be replaced.
 				updatedls := logstashv1alpha1.Logstash{}
@@ -654,7 +673,7 @@ func TestReconcileLogstash_Resize(t *testing.T) {
 				// Second pass of the reconciler removes the StatefulSet, and requeues the request
 				result, err := r.Reconcile(ctx, request)
 				require.NoError(t, err)
-				require.NotZero(t, result.RequeueAfter)
+				require.Equal(t, 30*time.Second, result.RequeueAfter)
 
 				ssNamespacedName := types.NamespacedName{Namespace: "test", Name: "testLogstash-ls"}
 				ss := appsv1.StatefulSet{}
@@ -664,7 +683,7 @@ func TestReconcileLogstash_Resize(t *testing.T) {
 				result, err = r.Reconcile(ctx, request)
 
 				require.NoError(t, err)
-				require.NotZero(t, result.RequeueAfter)
+				require.Equal(t, 30*time.Second, result.RequeueAfter)
 
 				ss = appsv1.StatefulSet{}
 				require.NoError(t, r.Client.Get(ctx, ssNamespacedName, &ss))
@@ -676,10 +695,10 @@ func TestReconcileLogstash_Resize(t *testing.T) {
 				ss.UID = uuid.NewUUID()
 				_ = r.Client.Update(ctx, &ss)
 
-				// Final pass of the reconciler  deletes the logstash annotations
+				// The final pass deletes the Logstash annotations and schedules certificate rotation.
 				result, err = r.Reconcile(ctx, request)
 				require.NoError(t, err)
-				require.Equal(t, reconcile.Result{}, result)
+				assertCertificateRequeue(t, result, r.CertRotation, started)
 
 				updatedls = logstashv1alpha1.Logstash{}
 				_ = r.Client.Get(ctx, request.NamespacedName, &updatedls)
@@ -697,6 +716,7 @@ func TestReconcileLogstash_Resize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			started := time.Now()
 			// Create the reconciler
 			reconciler := *setupFixtures(tt.initialCapacity, tt.storageClass)
 			_, err := reconciler.Reconcile(ctx, request)
@@ -717,7 +737,7 @@ func TestReconcileLogstash_Resize(t *testing.T) {
 			}
 
 			if tt.extraVerify != nil {
-				_, err = tt.extraVerify(reconciler, tt.desiredCapacity)
+				_, err = tt.extraVerify(t, reconciler, tt.desiredCapacity, started)
 				if (err != nil) != tt.wantErr {
 					t.Errorf("Reconcile() error = %v, wantErr %v", err, tt.wantErr)
 					return
@@ -848,7 +868,7 @@ func TestReconcileLogstash_PauseOrchestration(t *testing.T) {
 			got, err := r.Reconcile(context.Background(), request)
 			require.NoError(t, err)
 			if tt.wantRequeue {
-				assert.NotZero(t, got.RequeueAfter, "expected a requeue")
+				assert.Equal(t, reconciler.DefaultRequeue, got.RequeueAfter)
 			}
 
 			var ls logstashv1alpha1.Logstash

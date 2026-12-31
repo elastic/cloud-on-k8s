@@ -165,7 +165,8 @@ func internalReconcile(params Params) (*reconciler.Results, logstashv1alpha1.Log
 	if err != nil {
 		return results.WithError(err), params.Status
 	}
-	return reconcileStatefulSet(params, podTemplate)
+	statefulSetResults, status := reconcileStatefulSet(params, podTemplate)
+	return results.WithResults(statefulSetResults), status
 }
 
 // certificateTLSOptions returns the TLS options used to reconcile the certificate shared by all the Services.
