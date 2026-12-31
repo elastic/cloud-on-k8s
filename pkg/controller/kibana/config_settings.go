@@ -180,13 +180,14 @@ func NewConfigSettings(ctx context.Context, client k8s.Client, kb kbv1.Kibana, u
 		return CanonicalConfig{}, err
 	}
 
-	if esAssocConf.GetCACertProvided() {
-		if err := injectFleetOutputCertificateAuthorities(cfg, esAssocConf.GetURL(), kb.EsAssociation()); err != nil {
+	if esAssocConf.ClientCertIsConfigured() {
+		if err := injectFleetOutputClientCerts(cfg, esAssocConf.GetURL()); err != nil {
 			return CanonicalConfig{}, err
 		}
 	}
-	if esAssocConf.ClientCertIsConfigured() {
-		if err := injectFleetOutputClientCerts(cfg, esAssocConf.GetURL()); err != nil {
+	if esAssocConf.GetCACertProvided() {
+		// Must run after the client certificate injection, which creates the top-level ssl that this one inspects.
+		if err := injectFleetOutputCertificateAuthorities(cfg, esAssocConf.GetURL(), kb.EsAssociation()); err != nil {
 			return CanonicalConfig{}, err
 		}
 	}
@@ -461,6 +462,8 @@ func injectFleetOutputClientCerts(cfg *settings.CanonicalConfig, esURL string) e
 // ssl.certificate_authorities into any xpack.fleet.outputs entry that is of type "elasticsearch"
 // and whose hosts list contains the given esURL. The CA path is constructed from the ES association
 // ref to match the mount path inside fleet-managed Agent pods. User-provided values are preserved.
+// Outputs that disable server verification (see outputDisablesVerification) are skipped: they do not need
+// the CA, and Agents that do not mount the CA path fail to load it.
 func injectFleetOutputCertificateAuthorities(cfg *settings.CanonicalConfig, esURL string, esAssoc commonv1.Association) error {
 	ucfgCfg := (*ucfg.Config)(cfg)
 	opts := settings.Options
@@ -485,6 +488,10 @@ func injectFleetOutputCertificateAuthorities(cfg *settings.CanonicalConfig, esUR
 			continue
 		}
 
+		if outputDisablesVerification(output) {
+			continue
+		}
+
 		outputCanonical := (*settings.CanonicalConfig)(output)
 
 		if err := outputCanonical.AppendString("ssl.certificate_authorities", caPath); err != nil {
@@ -493,6 +500,27 @@ func injectFleetOutputCertificateAuthorities(cfg *settings.CanonicalConfig, esUR
 	}
 
 	return nil //nolint:nilerr
+}
+
+// outputDisablesVerification returns true if Agents get ssl.verification_mode "none" for the output, or never
+// receive the injected CA anyway. Depending on the Kibana version, a top-level "ssl" replaces the
+// "config" map's ssl, is ignored for Elasticsearch outputs, or is merged with it. So an output only counts as
+// disabling verification when:
+//   - the top-level ssl is set (even if empty): its verification_mode is "none" and config.ssl.verification_mode is not set or "none"
+//   - the top-level ssl is not set: config.ssl.verification_mode is "none"
+func outputDisablesVerification(output *ucfg.Config) bool {
+	opts := settings.Options
+	configModeSet, _ := output.Has("config.ssl.verification_mode", -1, opts...)
+	configMode, _ := output.String("config.ssl.verification_mode", -1, opts...)
+
+	topLevelSSL, err := output.Child("ssl", -1, opts...)
+	if err != nil {
+		return configMode == "none"
+	}
+
+	// An explicitly set config value, even an empty one, overrides the top-level value on some Kibana versions.
+	topLevelMode, _ := topLevelSSL.String("verification_mode", -1, opts...)
+	return topLevelMode == "none" && (!configModeSet || configMode == "none")
 }
 
 func outputHostsContain(output *ucfg.Config, esURL string) bool {

@@ -7,6 +7,7 @@ package kibana
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"testing"
 
@@ -1029,6 +1030,236 @@ func Test_injectFleetOutputCertificateAuthorities(t *testing.T) {
 			}),
 			wantCAs: nil,
 		},
+		{
+			name: "skips output with top-level ssl.verification_mode none",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl": map[string]any{
+							"verification_mode": "none",
+						},
+					},
+				},
+			}),
+			wantCAs: nil,
+		},
+		{
+			name: "skips output with top-level dotted ssl.verification_mode none",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":                  "elasticsearch",
+						"hosts":                 []any{esURL},
+						"ssl.verification_mode": "none",
+					},
+				},
+			}),
+			wantCAs: nil,
+		},
+		{
+			name: "skips output with config ssl.verification_mode none",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"config": map[string]any{
+							"ssl.verification_mode": "none",
+						},
+					},
+				},
+			}),
+			wantCAs: nil,
+		},
+		{
+			name: "skips output with nested config ssl verification_mode none",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"config": map[string]any{
+							"ssl": map[string]any{
+								"verification_mode": "none",
+							},
+						},
+					},
+				},
+			}),
+			wantCAs: nil,
+		},
+		{
+			name: "injects CA when config verification_mode none is combined with top-level full",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl": map[string]any{
+							"verification_mode": "full",
+						},
+						"config": map[string]any{
+							"ssl.verification_mode": "none",
+						},
+					},
+				},
+			}),
+			wantCAs: []string{wantCA},
+		},
+		{
+			name: "injects CA when config verification_mode none is combined with top-level ssl without verification_mode",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl": map[string]any{
+							"certificate_authorities": []any{"/existing/ca.pem"},
+						},
+						"config": map[string]any{
+							"ssl.verification_mode": "none",
+						},
+					},
+				},
+			}),
+			wantCAs: []string{"/existing/ca.pem", wantCA},
+		},
+		{
+			name: "injects CA when config verification_mode none is combined with an empty top-level ssl",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl":   map[string]any{},
+						"config": map[string]any{
+							"ssl.verification_mode": "none",
+						},
+					},
+				},
+			}),
+			wantCAs: []string{wantCA},
+		},
+		{
+			name: "injects CA when top-level verification_mode none is overridden by an empty config verification_mode",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl": map[string]any{
+							"verification_mode": "none",
+						},
+						"config": map[string]any{
+							"ssl.verification_mode": "",
+						},
+					},
+				},
+			}),
+			wantCAs: []string{wantCA},
+		},
+		{
+			name: "injects CA when top-level verification_mode none is overridden by a null config verification_mode",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl": map[string]any{
+							"verification_mode": "none",
+						},
+						"config": map[string]any{
+							"ssl.verification_mode": nil,
+						},
+					},
+				},
+			}),
+			wantCAs: []string{wantCA},
+		},
+		{
+			name: "skips output with both top-level and config verification_mode none",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl": map[string]any{
+							"verification_mode": "none",
+						},
+						"config": map[string]any{
+							"ssl.verification_mode": "none",
+						},
+					},
+				},
+			}),
+			wantCAs: nil,
+		},
+		{
+			name: "keeps user certificate_authorities untouched when verification_mode is none",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl": map[string]any{
+							"certificate_authorities": []any{"/existing/ca.pem"},
+							"verification_mode":       "none",
+						},
+					},
+				},
+			}),
+			wantCAs: []string{"/existing/ca.pem"},
+		},
+		{
+			name: "injects CA into output with top-level ssl.verification_mode full",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl": map[string]any{
+							"verification_mode": "full",
+						},
+					},
+				},
+			}),
+			wantCAs: []string{wantCA},
+		},
+		{
+			name: "injects CA into output with config ssl.verification_mode certificate",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"config": map[string]any{
+							"ssl.verification_mode": "certificate",
+						},
+					},
+				},
+			}),
+			wantCAs: []string{wantCA},
+		},
+		{
+			name: "injects CA when config verification_mode full overrides top-level none",
+			cfg: settings.MustCanonicalConfig(map[string]any{
+				"xpack.fleet.outputs": []any{
+					map[string]any{
+						"type":  "elasticsearch",
+						"hosts": []any{esURL},
+						"ssl": map[string]any{
+							"verification_mode": "none",
+						},
+						"config": map[string]any{
+							"ssl.verification_mode": "full",
+						},
+					},
+				},
+			}),
+			wantCAs: []string{wantCA},
+		},
 	}
 
 	for _, tt := range tests {
@@ -1070,6 +1301,132 @@ func Test_injectFleetOutputCertificateAuthorities(t *testing.T) {
 				}
 			}
 			require.Equal(t, tt.wantCAs, gotCAs)
+		})
+	}
+}
+
+// TestNewConfigSettingsFleetOutputsSSL checks the order of the client certificate and CA injections into Fleet
+// outputs: the former creates the top-level ssl that the latter inspects when deciding to skip the CA.
+func TestNewConfigSettingsFleetOutputsSSL(t *testing.T) {
+	esURL := "https://es-url:9200"
+	existingSecret := &corev1.Secret{
+		Name:      kbv1.ConfigSecret("testkb"),
+		Namespace: "testns",
+		Data: map[string][]byte{
+			SettingsFilename: []byte("xpack.security.encryptionKey: thisismyencryptionkey\nxpack.reporting.encryptionKey: thisismyreportingkey\nxpack.encryptedSavedObjects.encryptionKey: thisismyobjectkey"),
+		},
+	}
+	clientCert := path.Join(agent.FleetManagedAgentClientCertDir, certificates.CertFileName)
+	clientKey := path.Join(agent.FleetManagedAgentClientCertDir, certificates.KeyFileName)
+	esRef := commonv1.ElasticsearchSelector{Name: "test-es"}
+	refKb := mkKibana()
+	refKb.Spec.ElasticsearchRef = esRef
+	caPath := path.Join(agent.CertificatesDir(refKb.EsAssociation()), agent.CAFileName)
+
+	tests := []struct {
+		name             string
+		clientCertSecret string
+		output           map[string]any
+		wantSSL          map[string]any // nil if the output must not have a top-level ssl
+	}{
+		{
+			name:             "mTLS with config verification_mode none: CA is injected next to the client certificate",
+			clientCertSecret: "client-cert-secret",
+			output: map[string]any{
+				"config": map[string]any{"ssl": map[string]any{"verification_mode": "none"}},
+			},
+			wantSSL: map[string]any{
+				"certificate":             clientCert,
+				"key":                     clientKey,
+				"certificate_authorities": []any{caPath},
+			},
+		},
+		{
+			name:             "mTLS with top-level verification_mode none: CA is skipped, client certificate is injected",
+			clientCertSecret: "client-cert-secret",
+			output: map[string]any{
+				"ssl": map[string]any{"verification_mode": "none"},
+			},
+			wantSSL: map[string]any{
+				"verification_mode": "none",
+				"certificate":       clientCert,
+				"key":               clientKey,
+			},
+		},
+		{
+			name:             "mTLS with top-level and config verification_mode none: CA is skipped, client certificate is injected",
+			clientCertSecret: "client-cert-secret",
+			output: map[string]any{
+				"ssl":    map[string]any{"verification_mode": "none"},
+				"config": map[string]any{"ssl": map[string]any{"verification_mode": "none"}},
+			},
+			wantSSL: map[string]any{
+				"verification_mode": "none",
+				"certificate":       clientCert,
+				"key":               clientKey,
+			},
+		},
+		{
+			name:             "mTLS without verification_mode: CA and client certificate are injected",
+			clientCertSecret: "client-cert-secret",
+			output:           map[string]any{},
+			wantSSL: map[string]any{
+				"certificate":             clientCert,
+				"key":                     clientKey,
+				"certificate_authorities": []any{caPath},
+			},
+		},
+		{
+			name: "no mTLS with config verification_mode none: CA is skipped and no top-level ssl is created",
+			output: map[string]any{
+				"config": map[string]any{"ssl": map[string]any{"verification_mode": "none"}},
+			},
+			wantSSL: nil,
+		},
+		{
+			name:    "no mTLS without verification_mode: CA is injected",
+			output:  map[string]any{},
+			wantSSL: map[string]any{"certificate_authorities": []any{caPath}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kb := mkKibana()
+			kb.Spec.Version = "9.0.0"
+			kb.Spec.ElasticsearchRef = esRef
+			output := map[string]any{"id": "es-output", "type": "elasticsearch", "hosts": []any{esURL}}
+			maps.Copy(output, tt.output)
+			kb.Spec.Config = &commonv1.Config{Data: map[string]any{
+				"xpack.fleet.outputs": []any{output},
+			}}
+			kb.EsAssociation().SetAssociationConf(&commonv1.AssociationConf{
+				AuthSecretName:       commonv1.NoAuthRequiredValue,
+				CACertProvided:       true,
+				ClientCertSecretName: tt.clientCertSecret,
+				URL:                  esURL,
+			})
+
+			got, err := NewConfigSettings(context.Background(), k8s.NewFakeClient(existingSecret), kb, canonicalConfigFrom(kb.Spec.Config), version.From(9, 0, 0), corev1.IPv4Protocol, nil)
+			require.NoError(t, err)
+
+			var gotCfg map[string]any
+			require.NoError(t, got.Unpack(&gotCfg))
+			xpack, ok := gotCfg["xpack"].(map[string]any)
+			require.True(t, ok, "expected xpack in config")
+			fleet, ok := xpack["fleet"].(map[string]any)
+			require.True(t, ok, "expected xpack.fleet in config")
+			outputs, ok := fleet["outputs"].([]any)
+			require.True(t, ok, "expected xpack.fleet.outputs in config")
+			require.Len(t, outputs, 1)
+			gotOutput, ok := outputs[0].(map[string]any)
+			require.True(t, ok, "expected output map")
+
+			if tt.wantSSL == nil {
+				require.NotContains(t, gotOutput, "ssl")
+				return
+			}
+			assert.Empty(t, deep.Equal(tt.wantSSL, gotOutput["ssl"]))
 		})
 	}
 }
