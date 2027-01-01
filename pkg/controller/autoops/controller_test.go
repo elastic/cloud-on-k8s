@@ -18,7 +18,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	autoopsv1alpha1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/autoops/v1alpha1"
+	commonv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/common/v1"
 	esv1 "github.com/elastic/cloud-on-k8s/v3/pkg/apis/elasticsearch/v1"
+	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common"
 	commonesclient "github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/esclient"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/operator"
 	"github.com/elastic/cloud-on-k8s/v3/pkg/controller/common/watches"
@@ -332,6 +334,57 @@ func TestReconcileAutoOpsAgentPolicy_onDelete(t *testing.T) {
 					assert.True(t, apierrors.IsNotFound(err), "Expected secret %s/%s to be deleted", tt.policy.Namespace, expectedSecretName)
 				}
 			}
+		})
+	}
+}
+
+func TestAgentPolicyReconciler_reconcileWatches(t *testing.T) {
+	policyNsn := types.NamespacedName{Namespace: "ns-1", Name: "policy-1"}
+	autoOpsRefWatchName := configSecretWatchName(policyNsn)
+	configRefWatchName := common.ConfigRefWatchName(policyNsn)
+
+	for _, tt := range []struct {
+		name            string
+		policy          autoopsv1alpha1.AutoOpsAgentPolicy
+		existingWatches []string
+		wantWatches     []string
+	}{
+		{
+			name:        "no configRef",
+			policy:      newAutoOpsAgentPolicy(),
+			wantWatches: []string{autoOpsRefWatchName},
+		},
+		{
+			name: "configRef populated",
+			policy: newAutoOpsAgentPolicy(func(p *autoopsv1alpha1.AutoOpsAgentPolicy) {
+				p.Spec.ConfigRef = &commonv1.ConfigSource{SecretName: "my-config"}
+			}),
+			wantWatches: []string{autoOpsRefWatchName, configRefWatchName},
+		},
+		{
+			name:            "configRef removed - removes the watch of the previous configRef",
+			policy:          newAutoOpsAgentPolicy(),
+			existingWatches: []string{configRefWatchName},
+			wantWatches:     []string{autoOpsRefWatchName},
+		},
+		{
+			name: "configRef replaced by config - removes the watch of the previous configRef",
+			policy: newAutoOpsAgentPolicy(func(p *autoopsv1alpha1.AutoOpsAgentPolicy) {
+				p.Spec.Config = &commonv1.Config{Data: map[string]any{"config": "true"}}
+			}),
+			existingWatches: []string{configRefWatchName},
+			wantWatches:     []string{autoOpsRefWatchName},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := watches.NewDynamicWatches("testCtr")
+			for _, existingWatch := range tt.existingWatches {
+				require.NoError(t, w.Secrets.AddHandler(watches.NamedWatch[*corev1.Secret]{Name: existingWatch}))
+			}
+			r := &AgentPolicyReconciler{dynamicWatches: w}
+
+			require.NoError(t, r.reconcileWatches(tt.policy))
+			require.ElementsMatch(t, tt.wantWatches, w.Secrets.Registrations())
 		})
 	}
 }

@@ -69,10 +69,14 @@ func buildPipeline(params Params) ([]byte, error) {
 	return cfg.Render()
 }
 
-// getUserPipeline extracts the pipeline either from the spec `pipeline` field or from the Secret referenced by spec
-// `pipelineRef` field.
+// getUserPipeline extracts the pipelines either from the spec `pipelines` field or from the Secret or ConfigMap
+// referenced by the spec `pipelinesRef` field.
 func getUserPipeline(params Params) (*pipelines.Config, error) {
 	if params.Logstash.Spec.Pipelines != nil {
+		// remove the watches of a previous `pipelinesRef`
+		if _, err := pipelines.ParsePipelinesRef(params, &params.Logstash, nil, PipelineFileName); err != nil {
+			return nil, err
+		}
 		pipes := make([]map[string]any, 0, len(params.Logstash.Spec.Pipelines))
 		for _, p := range params.Logstash.Spec.Pipelines {
 			pipes = append(pipes, p.Data)

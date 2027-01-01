@@ -167,10 +167,7 @@ func buildOutputConfig(params Params) (*settings.CanonicalConfig, error) {
 // getUserConfig extracts the config either from the spec `config` field or from the Secret referenced by spec
 // `configRef` field.
 func getUserConfig(params Params) (*settings.CanonicalConfig, error) {
-	if params.Agent.Spec.Config != nil {
-		return settings.NewCanonicalConfigFrom(params.Agent.Spec.Config.Data)
-	}
-	return common.ParseConfigRef(params, &params.Agent, params.Agent.Spec.ConfigRef, ConfigRefFileName)
+	return common.ParseUserConfig(params, &params.Agent, params.Agent.Spec.Config, params.Agent.Spec.ConfigRef, ConfigRefFileName)
 }
 
 // extractPodConnectionSettings extracts connections settings to be used inside an Elastic Agent Pod. That is without
