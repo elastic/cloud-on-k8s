@@ -1,0 +1,22 @@
+# This Gateway is an example that serves only the Kibana of this recipe, so its listener only accepts
+# routes from the namespace of the Gateway (from: Same).
+#
+# Usually a Gateway is not dedicated to one application. It is shared by many applications, and their
+# routes can also be in namespaces different from the namespace of the Gateway. If you use a shared Gateway,
+# use its allowedRoutes to control which namespaces can attach routes to the listener.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: hulk                      # The name of the Gateway, referenced by the TLSRoute
+spec:
+  gatewayClassName: traefik       # The GatewayClass of your Gateway API implementation (kubectl get gatewayclass)
+  listeners:
+  - name: tls-passthrough         # The name of the listener, referenced by the TLSRoute
+    port: 8443                    # The listener port, for Traefik it must be the port of an entry point
+    protocol: TLS
+    tls:
+      mode: Passthrough           # Do not terminate TLS at the Gateway, forward the encrypted stream to the backend
+    allowedRoutes:
+      namespaces:
+        from: Same                # Only accept routes from the namespace of the Gateway. Other values: All (all namespaces), Selector (namespaces matching a label selector)

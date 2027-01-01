@@ -1,0 +1,22 @@
+# An HTTPRoute is used, instead of a TLSRoute, because the Gateway listener is in TLS Terminate mode.
+#
+# In Terminate mode the Gateway decrypts the requests of the clients with its own certificate. The Gateway
+# sees the HTTP requests, so it can route and filter on HTTP attributes such as hostnames, paths and headers.
+# The Gateway then opens a new connection to the Kibana HTTP service. The BackendTLSPolicy makes the
+# Gateway use TLS for this connection.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hulk-kibana               # The name of the HTTPRoute
+spec:
+  parentRefs:
+  - name: hulk                    # The name of the Gateway
+    # namespace: gateway-system   # The namespace of the Gateway, if different from the namespace of the HTTPRoute
+    sectionName: https            # The name of the Gateway listener with protocol HTTPS and mode Terminate
+  hostnames:
+  - kb.example.com                # The hostname used by clients, matched against the Host header of the HTTP requests
+  rules:
+  - backendRefs:
+    - name: hulk-kb-http          # The Kibana HTTP service (<kibana-name>-kb-http)
+      port: 5601                  # The port of the Kibana HTTP service
